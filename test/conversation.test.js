@@ -46,6 +46,30 @@ test('persona handles identity, age and permitted capabilities without ShipX or 
   assert.doesNotMatch(reply.text, /สต๊อก|ยอดขาย/);
 });
 
+test('attached and casual name introductions repeat the exact name and remember it without creating Admin cases', async t => {
+  const { store, ask } = setup(t);
+  const cases = [
+    ['หวัดดีผมชื่ออาร์ม', 'อาร์ม'], ['สวัสดีครับผมชื่ออาร์มครับ', 'อาร์ม'],
+    ['หวัดดีครับชื่ออาร์ม', 'อาร์ม'], ['ดีงับชื่อเล่นอาร์ม', 'อาร์ม'],
+    ['ชื่อ: นิด', 'นิด'], ['สวัสดีครับ ผมชื่ออาร์ม 😊', 'อาร์ม'],
+    ['hello my name is Arm', 'Arm'], ['เรียกเราว่าแพรว', 'แพรว'],
+  ];
+  for (const [text, name] of cases) {
+    const result = await ask(text, { escalate: true, requestId: text, classify: () => assert.fail('names must stay local') });
+    assert(result.text.includes('คุณ' + name)); assert.equal(store.rememberedName(store.group(groupId), userId), name);
+  }
+  const reply = await ask('ชื่ออะไร'); assert.match(reply.text, /ชื่อ Shiny/);
+  assert.equal(store.rememberedName(store.group(groupId), userId), 'แพรว');
+  assert.equal(store.support.counts().pending, 0); assert.equal(store.db.prepare('SELECT COUNT(*) n FROM admin_alert_jobs').get().n, 0);
+});
+
+test('a name is echoed without claiming persistent memory when the LINE user identity is unavailable', async t => {
+  const { store, ask } = setup(t);
+  const reply = await ask('ผมชื่ออาร์ม', { actor: null });
+  assert.match(reply.text, /คุณอาร์ม/); assert.doesNotMatch(reply.text, /จำชื่อนี้ไว้/);
+  assert.equal(store.db.prepare('SELECT COUNT(*) n FROM user_profiles').get().n, 0);
+});
+
 test('log records the customer question while the API receives only the bound reference', async t => {
   const { store, ask } = setup(t);
   const question = '@ShipX Bot เช็กสต๊อก 0000123 ให้หน่อย';

@@ -3,15 +3,33 @@ const endpoint = '/api/v1/stock-analytics';
 const catalogEndpoint = '/api/v2/Product/variant';
 const fail = reason => serviceError('ShipX', endpoint, reason);
 const integer = Number.isSafeInteger;
+const dayNumber = new Intl.NumberFormat('th-TH');
 const clean = value => String(value ?? '').replace(/[\r\n\x00-\x1f\x7f]/g, ' ').slice(0, 150).toWellFormed();
+
+function stockMetrics(row) {
+  const result = {};
+  for (const key of ['avgDay', 'avgMonth', 'stockDays', 'qtyToOrder']) {
+    if (row[key] == null) continue;
+    if (!integer(row[key]) || row[key] < 0) throw fail('stock_metrics_not_verified');
+    result[key] = row[key];
+  }
+  return result;
+}
+function stockCoverage(item) {
+  if (item.ready <= 0) return { days: 0, label: 'หมดแล้ว', source: 'stock' };
+  if (!(item.stockDays > 0) && (item.avgDay === 0 || (item.avgDay == null && item.stockDays === 0))) return { days: null, label: 'ยังไม่มีอัตราใช้', source: null };
+  const days = item.stockDays ?? (item.avgDay > 0 ? Math.floor(item.ready / item.avgDay) : null);
+  if (days === null) return { days: null, label: 'ยังประเมินไม่ได้', source: null };
+  return { days, label: days === 0 ? 'น้อยกว่า 1 วัน' : `ประมาณ ${dayNumber.format(days)} วัน`, source: item.stockDays == null ? 'calculated' : 'shipx' };
+}
 
 async function stockOverview(client, companyId, cancel) {
   if (!integer(companyId) || companyId <= 0) throw new Error('Company scope required');
   if (client.config.demo) {
     const items = companyId === 101 ? [
-      { sku: 'SKU001', name: 'กล่องตัวอย่าง', ready: 128, reorderPoint: 40 },
-      { sku: 'SKU002', name: 'ซองพัสดุ', ready: 12, reorderPoint: 20 },
-      { sku: 'SKU003', name: 'เทปแพ็คสินค้า', ready: 0, reorderPoint: 10 },
+      { sku: 'SKU001', name: 'กล่องตัวอย่าง', ready: 128, reorderPoint: 40, avgDay: 8, avgMonth: 240, stockDays: 16, qtyToOrder: 0 },
+      { sku: 'SKU002', name: 'ซองพัสดุ', ready: 12, reorderPoint: 20, avgDay: 6, avgMonth: 180, stockDays: 2, qtyToOrder: 48 },
+      { sku: 'SKU003', name: 'เทปแพ็คสินค้า', ready: 0, reorderPoint: 10, avgDay: 2, avgMonth: 60, stockDays: 0, qtyToOrder: 20 },
     ] : [];
     return summarize(items);
   }
@@ -47,7 +65,7 @@ async function stockOverview(client, companyId, cancel) {
       if (row.reorderPoint != null && (!integer(row.reorderPoint) || row.reorderPoint < 0)) throw fail('reorder_point_not_verified');
       seen.add(row.productVariantId);
       items.push({ sku: clean(row.sku), name: clean(row.variantName || row.productMasterName), ready: row.currentStock,
-        reorderPoint: row.reorderPoint ?? null });
+        reorderPoint: row.reorderPoint ?? null, ...stockMetrics(row) });
     }
     if (page >= p.totalPages) { complete = true; break; }
   }
@@ -56,9 +74,9 @@ async function stockOverview(client, companyId, cancel) {
 }
 function summarize(items) {
   const reorder = items.filter(i => i.reorderPoint !== null && i.ready <= i.reorderPoint)
-    .sort((a, b) => a.ready - b.ready || a.sku.localeCompare(b.sku));
+    .sort((a, b) => (stockCoverage(a).days ?? Infinity) - (stockCoverage(b).days ?? Infinity) || a.ready - b.ready || a.sku.localeCompare(b.sku));
   return { totalSkus: items.length, readySkus: items.filter(i => i.ready > 0).length,
     outOfStockSkus: items.filter(i => i.ready <= 0).length, reorderSkus: reorder.length,
     missingThresholdSkus: items.filter(i => i.reorderPoint === null).length, items, reorder };
 }
-module.exports = { stockOverview };
+module.exports = { stockOverview, stockMetrics, stockCoverage };

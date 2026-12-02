@@ -14,6 +14,8 @@ const { auditWorkbook } = require('./audit-export');
 const { tokenSettings } = require('./shipx-token');
 const { choiceByKey } = require('./menus');
 const { shippingReportPage, renderShippingReport } = require('./shipping-report');
+const { stockReportPage } = require('./stock-page');
+const { stockCoverage } = require('./stock-report');
 const { DEFAULT_NOTIFICATION_TIME, DEFAULT_SHIPPING_SUMMARY_TIME, NOTIFICATION_TIME_ZONE } = require('./notification-time');
 const { isCompanyId, COMPANY_ENDPOINT, SEARCH_ENDPOINT, STOCK_ENDPOINT, DAILY_ENDPOINT, SALES_ENDPOINT, SHIPPING_ENDPOINT, SHIPPING_HISTORY_ENDPOINT } = require('./shipx');
 const deriveKey = promisify(scrypt);
@@ -61,9 +63,19 @@ async function createApp({ config, store, shipx, line, tokens = null }) {
   app.get('/shipping-orders', (req, res) => res.type('html').send(shippingReportPage()));
   app.post('/shipping-orders', limiter(120, 60000), (req, res) => {
     const token = /^Bearer ([a-f0-9]{64})$/.exec(req.get('authorization') || '')?.[1];
-    const report = token && config.shippingDateIsDueDate && store.shippingReport(token);
-    if (!report) return res.sendStatus(404);
+    const report = token && store.shippingReport(token);
+    if (!report || (!config.shippingDateIsDueDate && report.orders.kind !== 'shipped')) return res.sendStatus(404);
     res.type('html').send(renderShippingReport(report));
+  });
+  app.use('/stock-details', (req, res, next) => {
+    res.set({ 'Cache-Control': 'no-store', 'X-Robots-Tag': 'noindex, nofollow, noarchive' }); next();
+  });
+  app.get('/stock-details', (req, res) => res.type('html').send(stockReportPage()));
+  app.post('/stock-details', limiter(120, 60000), (req, res) => {
+    const token = /^Bearer ([a-f0-9]{64})$/.exec(req.get('authorization') || '')?.[1];
+    const report = token && store.stockReport(token);
+    if (!report) return res.sendStatus(404);
+    res.json({ ...report, items: report.items.map(item => ({ ...item, coverage: stockCoverage(item) })) });
   });
   app.post('/webhook', express.raw({ type: 'application/json', limit: '1mb' }), (req, res) => {
     if (config.demo) return res.status(503).json({ error: 'Webhook is disabled in demo mode' });

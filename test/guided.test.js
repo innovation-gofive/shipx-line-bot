@@ -123,9 +123,9 @@ test('status colour survives AI layout and daily cards hide zero channels while 
 
 test('overview displays every mutually exclusive bucket and reconciles the 117-order example', () => {
   const reply=overviewReply([{date:'2026-11-23',total:117,cancelled:0,unpacked:35,awaitingShipment:1,complete:80,attention:0,unknown:1,pendingStatuses:[]}]);
-  assert.match(reply.text,/ปิดงานแล้ว: 80/); assert.match(reply.text,/ต้องตรวจเพิ่ม: 1/);
+  assert.match(reply.text,/แพ็คแล้ว: 81/); assert.match(reply.text,/ต้องตรวจเพิ่ม: 1/);
   const day=reply.view.sections[0].rows;
-  assert.equal(day.slice(3).reduce((n,[,v])=>n+Number(v),0),117);
+  assert.equal(day.reduce((n,[,v])=>n+Number(v),0),117);
 });
 
 test('09:00 reorder schedules are opt-in, independent per group and survive a scheduler restart', async t => {

@@ -80,7 +80,7 @@ test('second AI call generates a validated card plan without receiving identifie
   });
   const result=await presenter(reply,{type:'order'});
   assert.equal(result.outcome,'generated');
-  assert.match(result.reply.text,/เช็กให้แล้วค่ะ/);
+  assert.match(result.reply.text,/เช็กให้แล้ว/);
   assert.match(result.reply.text,/กำลังแพ็คสินค้า/);
   for(const field of ['PRIVATE-ORDER','PRIVATE-CARRIER','001239999999']) assert(JSON.stringify(result.reply.message).includes(field));
   assert.doesNotMatch(result.reply.text,/\{\{/);

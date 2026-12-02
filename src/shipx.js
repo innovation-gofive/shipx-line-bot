@@ -3,7 +3,7 @@ const { REFERENCE } = require('./intent');
 const { serviceError, failureReason } = require('./service-error');
 const { shipxAuth } = require('./shipx-auth');
 const { orderPage } = require('./order-page');
-const { stockOverview } = require('./stock-report');
+const { stockOverview, stockMetrics } = require('./stock-report');
 const { ensureCompanyAccess, accessStatus, verifyMappedAccess } = require('./shipx-access');
 const SEARCH_ENDPOINT = '/api/v2/Order/search';
 const COMPANY_ENDPOINT = '/api/v1/Company/GetListCompany';
@@ -68,6 +68,7 @@ function scanTimestamp(value) {
 function shippingChannel(value) {
   const key = typeof value === 'string' ? value.trim().toLowerCase().replace(/[\s_-]+/g, '') : '';
   if (key === 'shopee' || key === 'lazada' || key === 'tiktok') return key;
+  if (['line', 'lineshopping', 'linemyshop', 'myshop'].includes(key)) return 'lineShopping';
   return key === 'tiktokshop' ? 'tiktok' : 'other';
 }
 async function mapShippingHistory(items, get) {
@@ -83,7 +84,7 @@ function verifyDates(report, from, to) {
 }
 function dailySummary(date, total, statuses, cancelledOrders) {
   if (!count(total) || !Array.isArray(statuses)) throw new Error('Invalid daily report');
-  const row = { date, total, cancelled: null, unpacked: 0, awaitingShipment: 0, attention: 0, unknown: 0, complete: 0, pendingStatuses: [] };
+  const row = { date, total, cancelled: null, unpacked: 0, awaitingShipment: 0, attention: 0, unknown: 0, complete: 0, packed: 0, problems: 0, returns: 0, pendingStatuses: [] };
   const seen = new Set();
   let sum = 0;
   for (const status of statuses) {
@@ -91,6 +92,9 @@ function dailySummary(date, total, statuses, cancelledOrders) {
     if (!Number.isSafeInteger(code) || !count(n) || seen.has(code) || !count(sum + n) || sum + n > total) throw new Error('Invalid status breakdown');
     seen.add(code); sum += n;
     if (code === 3001) row.cancelled = n;
+    if ([2003, 2004, 2005, 4002].includes(code)) row.packed += n;
+    if ([3003, 3004].includes(code)) row.problems += n;
+    if ([5001, 5002].includes(code)) row.returns += n;
     const { label, bucket } = orderStatus(code);
     row[bucket] += n;
     if (n && ['unpacked', 'awaitingShipment', 'attention'].includes(bucket)) row.pendingStatuses.push({ label, count: n });
@@ -180,7 +184,7 @@ class ShipXClient {
     if (typeof reference !== 'string' || !REFERENCE.test(reference)) throw new Error('Invalid SKU');
     if (this.config.demo) {
       if (companyId !== 101 || !sameReference('SKU001', reference)) return { outcome: 'not_found' };
-      return { outcome: 'found', stock: { sku: 'SKU001', name: 'กล่องตัวอย่าง ShipX', ready: 128 } };
+      return { outcome: 'found', stock: { sku: 'SKU001', name: 'กล่องตัวอย่าง ShipX', ready: 128, avgDay: 8, stockDays: 16, qtyToOrder: 0 } };
     }
     const signal = AbortSignal.timeout(15000);
     let matches = await this.stockVariants(companyId, reference, signal);
@@ -204,7 +208,7 @@ class ShipXClient {
         if (row.productMasterId !== product.masterId || !sameReference(row.sku, product.sku) ||
             (Object.hasOwn(row, 'companyId') && row.companyId !== companyId) ||
             !Number.isSafeInteger(row.currentStock) || stock) throw serviceError('ShipX', STOCK_ENDPOINT, 'stock_identity_not_verified');
-        stock = { sku: product.sku, name: product.name, ready: row.currentStock };
+        stock = { sku: product.sku, name: product.name, ready: row.currentStock, ...stockMetrics(row) };
       }
       if (page >= data.pagination.totalPages) return stock ? { outcome: 'found', stock } : { outcome: 'stock_unavailable' };
     }
@@ -256,23 +260,28 @@ class ShipXClient {
       return dates.map((date, i) => {
         const demo = [[1003, 4], [2002, 2], [2004, 3], [3003, 1], [4002, 5], [5002, 1]].filter((_, j) => i !== 2 || j >= 4);
         const rows = companyId === 101 ? demo.map(([statusCode, count]) => ({ statusCode, count })) : [];
-        return dailySummary(date, rows.reduce((n, r) => n + r.count, 0), rows);
+        return { ...dailySummary(date, rows.reduce((n, r) => n + r.count, 0), rows), cutoff: '14:00' };
       });
     }
     return Promise.all(dates.map(async date => {
       try {
         // Use the order list without status filters, so cancellation stays in the gross total.
-        const orders = await this.listOrdersForDate(companyId, date, 'orderDate');
+        const orders = await this.listOrdersForDate(companyId, date, 'orderDate', undefined, '14:00');
         const counts = new Map();
         for (const { status } of orders) counts.set(status, (counts.get(status) || 0) + 1);
-        return dailySummary(date, orders.length, [...counts].map(([statusCode, count]) => ({ statusCode, count })));
+        return { ...dailySummary(date, orders.length, [...counts].map(([statusCode, count]) => ({ statusCode, count }))), cutoff: '14:00' };
       } catch (listError) {
         try {
-          const json = await this.get(DAILY_ENDPOINT, { companyIds: companyId, fromDate: date + 'T00:00:00+07:00', toDate: date + 'T23:59:59.999+07:00' }, AbortSignal.timeout(12000));
+          const fromDate = date + 'T00:00:00+07:00', toDate = date + 'T13:59:59.999+07:00';
+          const json = await this.get(DAILY_ENDPOINT, { companyIds: companyId, fromDate, toDate }, AbortSignal.timeout(12000));
           const report = Array.isArray(json.appliedCompanyIds) ? json : json.data;
           verifiedCompany(report, companyId);
           verifyDates(report, date, date);
-          return dailySummary(date, report.totalOrders, report.statusBreakdown, report.cancelledOrders);
+          // A whole-day aggregate cannot prove the customer's 14:00 order cutoff.
+          if (scanTimestamp(report.fromDate) !== Date.parse(fromDate) || scanTimestamp(report.toDate) !== Date.parse(toDate)) {
+            throw serviceError('ShipX', DAILY_ENDPOINT, 'order_cutoff_not_verified');
+          }
+          return { ...dailySummary(date, report.totalOrders, report.statusBreakdown, report.cancelledOrders), cutoff: '14:00' };
         } catch (reportError) {
           throw serviceError('ShipX', `${SHIPPING_ENDPOINT} + ${DAILY_ENDPOINT}`, `list ${failureReason(listError)} / daily ${failureReason(reportError)}`);
         }
@@ -311,9 +320,10 @@ class ShipXClient {
     }
     return this.listOrdersForDate(companyId, date, 'shippingDate', cancel);
   }
-  async listOrdersForDate(companyId, date, dateField, cancel) {
+  async listOrdersForDate(companyId, date, dateField, cancel, beforeTime) {
     await ensureCompanyAccess(this,companyId,cancel);
-    const from = date + 'T00:00:00+07:00', to = date + 'T23:59:59.999+07:00';
+    if (beforeTime && (beforeTime !== '14:00' || dateField !== 'orderDate')) throw new Error('Unsupported order cutoff');
+    const from = date + 'T00:00:00+07:00', to = date + (beforeTime ? 'T13:59:59.999+07:00' : 'T23:59:59.999+07:00');
     const range = dateField === 'shippingDate' ? { shippingStartDate: from, shippingEndDate: to } : { startDate: from, endDate: to };
     const deadline = AbortSignal.timeout(14000), ids = new Set(), orders = [];
     const signal = cancel ? AbortSignal.any([deadline, cancel]) : deadline;
@@ -333,14 +343,15 @@ class ShipXClient {
         if (order?.companyId !== companyId) throw error('order_company_not_verified');
         if (!isCompanyId(order.orderId) || ids.has(order.orderId)) throw error('order_identity_not_verified');
         if (echoedDay(order[dateField]) !== date) throw error('order_date_not_verified');
+        if (beforeTime && !Number.isFinite(scanTimestamp(order[dateField]))) throw error('order_time_not_verified');
         if (!Number.isSafeInteger(order.status)) throw error('order_status_not_verified');
         ids.add(order.orderId);
-        orders.push({ orderId: order.orderId, orderDocumentNo: orderDisplayNo(order),
+        orders.push({ orderId: order.orderId, orderDocumentNo: orderDisplayNo(order), ...(beforeTime ? { orderedAt: scanTimestamp(order[dateField]) } : {}),
           shippingPlatform: safeText(order.shippingPlatform), status: order.status, orderType: order.orderType });
       }
       if (!hasMore) {
         if (totalCount !== undefined && totalCount !== orders.length) throw error('incomplete_order_list');
-        return orders;
+        return beforeTime ? orders.filter(order => order.orderedAt <= Date.parse(to)) : orders;
       }
       if (!rows.length) break;
     }
@@ -370,9 +381,12 @@ class ShipXClient {
     await ensureCompanyAccess(this,companyId,cancel);
     const [date] = reportDates(1, now, offset);
     if(offset)now=new Date(date+'T23:59:59.999+07:00');
-    const summary = { date, shopee: 0, lazada: 0, tiktok: 0, express: 0, b2b: 0, b2bExpress: 0, other: 0, unknownType: 0, total: 0 };
+    const summary = { date, shopee: 0, lazada: 0, tiktok: 0, lineShopping: 0, express: 0, b2b: 0, b2bExpress: 0, other: 0, unknownType: 0, total: 0, orders: [] };
     if (this.config.demo) {
-      return companyId === 101 ? { ...summary, shopee: 120, lazada: 13, tiktok: 215, b2b: 4, b2bExpress: 1, total: 352 } : summary;
+      if (companyId !== 101) return summary;
+      const channels = [...Array(120).fill('shopee'), ...Array(13).fill('lazada'), ...Array(215).fill('tiktok'), ...Array(3).fill('b2b'), 'b2bExpress'];
+      return { ...summary, shopee: 120, lazada: 13, tiktok: 215, b2b: 4, b2bExpress: 1, total: channels.length,
+        orders: channels.map((channel, index) => ({ orderNo: `DEMO-${index + 1}`, channel, type: channel.startsWith('b2b') ? 'B2B' : 'B2C' })) };
     }
 
     const deadline = AbortSignal.timeout(90000);
@@ -427,19 +441,20 @@ class ShipXClient {
       }
     }
 
-    const channels = await mapShippingHistory([...shipped], async ([id, scanChannel]) => {
+    summary.orders = await mapShippingHistory([...shipped], async ([id, scanChannel]) => {
       const { data: order } = await get(`/api/v2/Order/${id}/detail`);
       if (order?.companyId !== companyId || order.orderId !== id || (order.expressDelivery != null && typeof order.expressDelivery !== 'boolean')) {
         throw invalid('shipping_order_access_not_verified');
       }
-      if (order.orderType === 1) return order.expressDelivery ? 'b2bExpress' : 'b2b';
-      if (order.orderType !== 0) return 'unknownType';
-      if (order.expressDelivery) return 'express';
-      return scanChannel === 'other' ? shippingChannel(order.shippingPlatform) : scanChannel;
+      const platform = scanChannel === 'other' ? shippingChannel(order.shippingPlatform) : scanChannel;
+      const channel = order.orderType === 1 ? (order.expressDelivery ? 'b2bExpress' : 'b2b') :
+        order.orderType !== 0 ? 'unknownType' : order.expressDelivery ? 'express' :
+          platform;
+      return { orderNo: orderDisplayNo(order), channel, ...(channel === 'express' ? { platform } : {}), type: order.orderType === 1 ? 'B2B' : order.orderType === 0 ? 'B2C' : 'ยังไม่ระบุประเภท' };
     });
-    for (const channel of channels) summary[channel]++;
+    for (const { channel } of summary.orders) summary[channel]++;
     summary.b2b += summary.b2bExpress;
-    summary.total = channels.length;
+    summary.total = summary.orders.length;
     return summary;
   }
 }

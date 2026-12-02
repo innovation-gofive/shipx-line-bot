@@ -1,5 +1,7 @@
 const { randomUUID } = require('node:crypto');
 const { shippingReply, dailyShippedReply, shippingFollowUpReply, stockOverviewReply } = require('./replies');
+const { shippedReportLink } = require('./shipping-report');
+const { stockReportLink } = require('./stock-page');
 const { addChoices, addReorderPage } = require('./menus');
 const { reportDates, SHIPPING_ENDPOINT, SHIPPING_HISTORY_ENDPOINT } = require('./shipx');
 const { createPresenter } = require('./ai-response');
@@ -64,9 +66,9 @@ function createNotifications({ config, store, shipx, line, tokens = null, clock 
             const outcome = report.missingThresholdSkus ? 'configuration_required' : 'no_issues';
             finish(outcome); audit(outcome, '/api/v1/stock-analytics', report.missingThresholdSkus ? 'missing_reorder_point' : undefined); return;
           }
-          const reply = stockOverviewReply(report, true, group.company_name || group.name);
+          const reply = stockOverviewReply(report, true, group.company_name || group.name, 0, stockReportLink(store, group, report, config.origin, clock().getTime()));
           if (report.reorderSkus > 8) addReorderPage(reply, store, group, 1);
-          savePayload(addChoices(reply, store, group, ['reorder', 'stock']).message);
+          savePayload(addChoices(reply, store, group, ['stock'], true).message);
         } else if (isSummary) {
           const [shipped, due] = await Promise.allSettled([
             shipx.dailyShippedOrders(job.company_id, cutoff, stopSignal.signal),
@@ -83,7 +85,8 @@ function createNotifications({ config, store, shipx, line, tokens = null, clock 
           if (error && job.attempts === 0) throw error;
           store.transaction(() => {
             const messages = [];
-            if (report) messages.push(dailyShippedReply(report, group.company_name || group.name, scheduledTime, config.origin).message);
+            if (report) messages.push(dailyShippedReply(report, group.company_name || group.name, scheduledTime, config.origin,
+              shippedReportLink(store, group, report, scheduledTime, config.origin, clock().getTime())).message);
             if (followUp) {
               let url;
               if (Object.values(followUp).some(orders => orders.length)) {

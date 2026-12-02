@@ -1,9 +1,11 @@
 # Platform icons
 
-PNG copies of the official site favicons, downloaded 2026-11-23 and converted without changing their content for LINE Flex compatibility.
+User-supplied PNG artwork, copied unchanged on 2026-12-01 for LINE Flex delivery summaries.
 
-- Shopee: https://shopee.co.th/favicon.ico
-- Lazada: https://www.lazada.co.th/favicon.ico
-- TikTok: https://www.tiktok.com/favicon.ico
+- `shopee.png`: provided Shopee artwork.
+- `lazada.png`: provided Lazada artwork.
+- `tiktok.png`: provided `tiktok-shop.png`.
+- `line-shopping.png`: provided LINE Shopping artwork.
+- `delivery.png`: provided white delivery-truck artwork on blue.
 
-In production, Flex Messages reference these files through the application's HTTPS APP_URL.
+In production, Flex Messages reference these files through HTTPS APP_URL. The summary URLs use `v=2` to refresh previously cached icons.

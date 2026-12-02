@@ -40,7 +40,10 @@ test('counts completed outbound orders once, separates Express and B2B, and uses
   });
   const report = await client.dailyShippedOrders(101, cutoff);
   assert.deepEqual(fetched.sort(), [2, 4, 5, 6, 7, 8]);
-  assert.deepEqual(report, { date: '2026-11-11', shopee: 0, lazada: 1, tiktok: 1, express: 1, b2b: 1, b2bExpress: 1, other: 1, unknownType: 1, total: 6 });
+  const { orders, ...totals } = report;
+  assert.deepEqual(totals, { date: '2026-11-11', shopee: 0, lazada: 1, tiktok: 1, lineShopping: 0, express: 1, b2b: 1, b2bExpress: 1, other: 1, unknownType: 1, total: 6 });
+  assert.equal(orders.length, report.total);
+  assert.deepEqual(orders.find(order => order.orderNo === '2'), { orderNo: '2', channel: 'b2bExpress', type: 'B2B' });
   assert.doesNotMatch(JSON.stringify(report), /SECRET/);
 });
 
@@ -60,6 +63,37 @@ test('shipping summaries fail closed when ShipX cannot verify batch or order det
       return response(url.pathname.startsWith(SHIPPING_HISTORY_ENDPOINT) ? detail : order);
     });
     await assert.rejects(client.dailyShippedOrders(101, cutoff), /not verified/);
+  }
+});
+
+test('LINE Shopping aliases are counted once and Express/B2B stay exclusive while using supplied platform artwork',async()=>{
+  const client=new ShipXClient(config,async url=>{
+    if(url.pathname===SHIPPING_HISTORY_ENDPOINT)return response({batches:[batch(10,[scan(1,{platform:'LINE Shopping'}),scan(2,{platform:'LineMyShop'}),scan(3,{platform:'LINE Shopping'}),scan(4,{platform:'LINE Shopping'}),scan(5,{platform:'TikTok Shop'})]),batch(11,[scan(1,{platform:'MyShop'})])]});
+    const orderId=Number(url.pathname.split('/').at(-2));
+    return response({orderId,companyId:101,orderType:orderId===4?1:0,expressDelivery:orderId===3,platformOrderId:'SHOP-'+orderId});
+  });
+  const report=await client.dailyShippedOrders(101,cutoff);
+  assert.deepEqual([report.lineShopping,report.express,report.b2b,report.tiktok,report.total],[2,1,1,1,5]);
+  assert.equal(report.orders.filter(order=>order.channel==='lineShopping').length,2);
+  assert.equal(report.orders.find(order=>order.channel==='express').platform,'lineShopping');
+  assert.equal(report.orders.length,report.total);
+  const {message}=dailyShippedReply(report,'Company','18:00',config.origin);
+  const json=JSON.stringify(message);
+  assert(json.includes('/assets/platforms/line-shopping.png?v=2'));assert(json.includes('/assets/platforms/tiktok.png?v=2'));
+  assert(json.includes('/assets/platforms/delivery.png?v=2'));assert(!json.includes('/assets/platforms/shopee.png'));
+  const rows=dailyShippedReply(report,'Company','18:00',config.origin).view.sections[0].rows;
+  assert(rows.some(([label,value,,style])=>label==='LINE Shopping (Express)'&&value==='1'&&style.logo.includes('/line-shopping.png')));
+  assert.equal(rows.reduce((sum,[,value])=>sum+Number(value),0),report.total);
+  const html=require('../src/shipping-report').renderShippingReport({companyName:'Company',day:report.date,time:'18:00',orders:{kind:'shipped',items:report.orders}});
+  assert.match(html,/LINE Shopping \(Express\)/);
+  assert.doesNotMatch(json,/Express \(B2C\)/);
+});
+
+test('Express summaries with missing platform metadata retain the total without inventing a marketplace',()=>{
+  for(const orders of [undefined,[{channel:'express'},{channel:'express'}],[{channel:'express',platform:'shopee'}]]){
+    const reply=dailyShippedReply({date:'2026-12-01',shopee:0,lazada:0,tiktok:0,lineShopping:0,express:2,b2b:0,total:2,orders},'Company','15:00',config.origin);
+    assert.deepEqual(reply.view.sections[0].rows.map(([label,value])=>[label,value]),[['อื่น ๆ (Express)','2']]);
+    assert.match(reply.text,/Total: 2/);
   }
 });
 
@@ -144,7 +178,12 @@ test('separate group schedules and notification kinds dedupe independently acros
   assert.match(daily[0].altText, /ABC Logistics.*352/);
   assert.match(daily[1].altText, /ยังไม่ได้จัดส่ง.*6 ออเดอร์/);
   assert.equal(daily.length, 2);
-  const button = daily[1].contents.body.contents.find(component => component.type === 'button');
+  const shippedLink = daily[0].contents.body.contents.find(component => component.action?.type === 'uri');
+  assert.equal(shippedLink.type, 'text');
+  const shippedSnapshot = store.shippingReport(new URL(shippedLink.action.uri).hash.slice(1), cutoff.getTime());
+  assert.equal(shippedSnapshot.orders.kind, 'shipped');
+  assert.equal(shippedSnapshot.orders.items.length, 352);
+  const button = daily[1].contents.body.contents.find(component => component.action?.type === 'uri');
   assert.match(button.action.uri, /^https:\/\/bot\.example\.test\/shipping-orders#[a-f0-9]{64}$/);
   assert.doesNotMatch(JSON.stringify(daily), /SO006|SO005/);
   const token = new URL(button.action.uri).hash.slice(1);
@@ -156,7 +195,8 @@ test('separate group schedules and notification kinds dedupe independently acros
   assert.equal(sent.length, 3);
   assert.equal(sent[2].id, secondGroupId);
   assert.match(sent[2].message[0].altText, /บริษัท สยามรีเทล จำกัด.*0 ออเดอร์/);
-  assert(!sent[2].message[1].contents.body.contents.some(component => component.type === 'button'));
+  assert.match(sent[2].message[1].altText, /ออเดอร์วันนี้จัดส่งทั้งหมดแล้ว/);
+  assert(!sent[2].message[1].contents.body.contents.some(component => component.action));
   assert.deepEqual(requests, [[101, cutoff.toISOString()], [202, '2026-11-11T11:02:00.000Z']]);
   assert.equal(store.audits().filter(row => row.action === 'notification.shipping_summary' && row.outcome === 'sent').length, 2);
 });
@@ -241,7 +281,7 @@ test('LINE retry uses the same link and the linked page contains the full group 
   assert.equal(calls[0].messages.length, 2);
   assert.doesNotMatch(JSON.stringify(calls[0]), /ORDER-0000/);
   const token = new URL(calls[0].messages[1].contents.body.contents.at(-1).action.uri).hash.slice(1);
-  assert.equal(store.db.prepare('SELECT COUNT(*) AS count FROM shipping_reports').get().count, 1);
+  assert.equal(store.db.prepare('SELECT COUNT(*) AS count FROM shipping_reports').get().count, 2);
   assert.deepEqual(store.shippingReport(token).orders.b2b, orders);
   assert.equal(store.db.prepare('SELECT state FROM shipping_summary_notifications').get().state, 'sent');
 });

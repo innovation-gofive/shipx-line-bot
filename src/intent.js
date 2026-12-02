@@ -54,6 +54,12 @@ function reportPeriod(text) {
   return { days: today ? 1 : 3 };
 }
 
+function hasShipXTopic(text) {
+  if (/ออเดอร์|ออร์เดอร์|คำสั่งซื้อ|พัสดุ|สต[๊็]อก|สต็อค|สินค้า|ยอดขาย|รายได้|แพ[็คก]|หยิบ|คลัง|จัดส่ง|กำหนดส่ง|มอนิเตอร์|reorder|\b(?:orders?|tracking|stock|sku|barcode|sales|shipping|dispatch|pack(?:ed|ing)?|inventory|monitor)\b/i.test(text)) return true;
+  if (/^(?:help|วิธีใช้|ช่วยเหลือ|มอนิเตอร์|monitor|สรุป|รายงาน|ภาพรวม|overview|report|pending)(?:\s*(?:วันนี้|เมื่อวาน(?:ซืน)?|ย้อนหลัง|ล่าสุด|last|today|yesterday|[23]|วัน|days?|ให้หน่อย|หน่อย|ครับ|ค่ะ))*$/i.test(text.trim())) return true;
+  return parts(text).refs.length === 1 && /สถานะ|ถึงไหน|เหลือ.*(?:เท่าไหร่|เท่าไร|กี่)|\bstatus\b/i.test(text);
+}
+
 function route(type, text, refs) {
   if (type === 'order' || type === 'stock') {
     return refs.length === 1 ? { type, reference: refs[0] } : { type: 'help' };
@@ -75,6 +81,7 @@ function parseCommand(text) {
   if (typeof text !== 'string' || text.length > 250) return null;
   const clean = text.trim().replace(/[?!！？。]+$/u, '').trim();
   if (blocked.test(clean)) return null;
+  if (!hasShipXTopic(clean)) return null;
   if(stockWords.test(clean)&&rankingWords.test(clean))return {type:'help'};
   if (/^(help|ช่วยเหลือ|วิธีใช้)$/i.test(clean)) return { type: 'help' };
   const exact = /^(order|status|สถานะ(?:ออเดอร์)?|เช็ค(?:สถานะ)?|stock|สต๊อก|สต็อก)\s+([A-Za-z0-9][A-Za-z0-9._/-]{0,99})$/i.exec(clean);
@@ -99,7 +106,7 @@ const toolsByType = {
   stock: ['lookup_sellable_stock', 'Read sellable quantity for one SKU.'],
   stock_overview: ['get_stock_overview', 'Read company-scoped sellable stock overview and number of SKUs needing replenishment.'],
   stock_reorder: ['get_reorder_stock', 'Read SKUs with sellable quantity at or below the ShipX reorder point.'],
-  overview: ['get_order_overview', 'Read order counts by order creation date, including pending packing statuses.'],
+  overview: ['get_order_overview', 'Read orders placed before 14:00 Asia/Bangkok on each requested order date, including cancelled, packed, unpacked and problem counts.'],
   sales: ['get_sales_report', 'Read sales totals for the requested period.'],
   shipping: ['get_shipping_progress', 'Read orders scheduled for shipping on a date, calculate how many are due, packed, not yet packed, shipped, and percentage packed.'],
   shipping_issues: ['get_shipping_issues', 'Find scheduled-shipping orders that are not packed or have an issue and need attention before shipping.'],
@@ -140,6 +147,7 @@ async function interpret(text, classify, allowedTypes) {
   if(typeof text==='string'&&stockWords.test(text)&&rankingWords.test(text))return {type:'help'};
   if (!classify || typeof text !== 'string' || text.length > 250) return fallback || { type: 'help' };
   text = text.trim().replace(/[?!！？。]+$/u, '').trim();
+  if (!hasShipXTopic(text)) return { type: 'help' };
   if (blocked.test(text)) return fallback || { type: 'help' };
   const { refs, tokens } = parts(text);
   if (tokens.length < 2 || tokens.every(t => t.startsWith('[')) || refs.length > 1) return fallback || { type: 'help' };

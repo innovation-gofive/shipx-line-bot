@@ -12,7 +12,7 @@ const groupId='C'+'1'.repeat(32), adminGroup='C'+'a'.repeat(32), user='U'+'b'.re
 const config={origin:'http://localhost:3000',adminUsername:'admin',adminPassword:'long-test-password',lineSecret:'test-secret',lineToken:'fake',shipxApiKey:'fake'};
 function setup(t){const store=new Store(':memory:');store.seedDemo();store.discover(adminGroup,Date.now());store.rename(adminGroup,'ทีม Admin');t.after(()=>store.close());return store;}
 const request=(store,extra={})=>answerCommand({store,shipx:new ShipXClient({demo:true}),groupId,actor:user,text:'ช่วยตรวจเรื่องพิเศษให้หน่อย',escalate:true,requestId:'event-one',...extra});
-const caseInput=store=>({requestId:'case-one',group:store.group(groupId),actor:user,question:'คำถามจากลูกค้า',reason:'unsupported'});
+const caseInput=store=>({requestId:'case-one',group:store.group(groupId),actor:user,question:'คำถามจากลูกค้า',reason:'upstream_error'});
 const enable=store=>store.support.saveSettings({enabled:true,groupId:adminGroup},'admin');
 
 test('JWT health warns at 24 hours, at expiry, and never guesses an opaque or API-key expiry',()=>{
@@ -24,10 +24,10 @@ test('JWT health warns at 24 hours, at expiry, and never guesses an opaque or AP
   assert.equal(tokenSettings({},null,now).warning,'missing');
 });
 test('unanswered customer questions persist with an opaque-event dedupe and a customer reference',async t=>{
-  const store=setup(t),reply=await request(store);
+  const store=setup(t),input={text:'order SO001',shipx:{findOrder:async()=>{throw new Error('ShipX unavailable');}}},reply=await request(store,input);
   assert.match(reply.text,/รอทางแอดมินตรวจสอบเพิ่มเติม/);assert.match(reply.text,/SH-000001/);
-  const row=store.support.list().rows[0];assert.equal(row.question,'ช่วยตรวจเรื่องพิเศษให้หน่อย');assert.equal(row.company_id,101);assert.equal(row.actor,user);
-  await request(store);assert.equal(store.support.counts().pending,1);assert.equal(store.db.prepare('SELECT COUNT(*) n FROM admin_alert_jobs').get().n,1);
+  const row=store.support.list().rows[0];assert.equal(row.question,'order SO001');assert.equal(row.company_id,101);assert.equal(row.actor,user);
+  await request(store,input);assert.equal(store.support.counts().pending,1);assert.equal(store.db.prepare('SELECT COUNT(*) n FROM admin_alert_jobs').get().n,1);
 });
 test('help, greetings, verified not-found, AI presentation fallback and Admin previews do not open cases',async t=>{
   const store=setup(t);
@@ -35,6 +35,21 @@ test('help, greetings, verified not-found, AI presentation fallback and Admin pr
   await request(store,{escalate:false});
   await request(store,{text:'order SO001',present:async reply=>({reply,outcome:'fallback'})});
   assert.equal(store.support.counts().pending,0);
+});
+
+test('general questions and requests outside group permissions never call ShipX or notify Admin',async t=>{
+  const store=setup(t);enable(store);let apiCalls=0,aiCalls=0;
+  const shipx={findOrder:async()=>apiCalls++,stockOverview:async()=>apiCalls++,orderOverview:async()=>apiCalls++};
+  for(const text of ['วันนี้อากาศเป็นยังไง','ขอรายงานอากาศวันนี้','ช่วยแต่งกลอนให้หน่อย','หวยวันนี้ออกอะไร','ช่วยตรวจเรื่องพิเศษให้หน่อย']){
+    const reply=await request(store,{text,requestId:text,shipx,classify:async()=>{aiCalls++;return 'overview';}});
+    assert.match(reply.text,/ลองถาม.*มีอะไรให้ช่วยอีกไหม/);assert.doesNotMatch(reply.text,/SH-\d|รอแอดมิน/);
+    assert(store.audits().some(row=>row.question===text&&row.outcome==='conversation_fallback'));
+  }
+  assert.equal(aiCalls,0);
+  const current=store.group(groupId);store.mapGroup(groupId,{companyId:101,active:true,orderEnabled:false,stockEnabled:true,reportEnabled:false,name:'Stock only',revision:current.revision},'admin');
+  const denied=await request(store,{text:'order SO001',requestId:'denied',shipx});
+  assert.match(denied.text,/ยังไม่มีสิทธิ์.*ลองถามเรื่องสต็อก/);
+  assert.equal(apiCalls,0);assert.equal(store.support.counts().pending,0);assert.equal(store.db.prepare('SELECT COUNT(*) n FROM admin_alert_jobs').get().n,0);
 });
 test('ShipX failure is handed off without exposing private upstream bodies, and mapping changes suppress handoff',async t=>{
   const store=setup(t);
@@ -59,6 +74,13 @@ test('Admin LINE notifications retry with the same key, dedupe and survive a not
   await store.support.flush(line,config.origin,now+61000);await store.support.flush(line,config.origin,now+62000);
   assert.equal(sent.length,2);assert.equal(sent[0].key,sent[1].key);assert.equal(sent[1].to,adminGroup);
   assert.match(JSON.stringify(sent[1].message),/คำถามจากลูกค้า/);assert.equal(store.support.list().rows[0].alert_state,'sent');
+});
+
+test('legacy unsupported questions no longer broadcast to Admin while their case history remains intact',async t=>{
+  const store=setup(t);enable(store);const item=store.support.create({...caseInput(store),reason:'unsupported'});let calls=0;
+  await store.support.flush({push:async()=>calls++},config.origin);
+  assert.equal(calls,0);assert.equal(store.support.list().rows[0].id,item.id);
+  assert.equal(store.db.prepare('SELECT state FROM admin_alert_jobs').get().state,'cancelled');
 });
 test('closed cases, revoked Admin destinations and changed destinations cannot send pending private questions',async t=>{
   const store=setup(t);enable(store);store.support.create(caseInput(store));let calls=0;
@@ -98,17 +120,17 @@ test('historical import runs once and excludes successful answers, generic AI fa
   store.audit({...base,action:'bot.request',outcome:'help'});store.audit({...base,action:'stock.lookup',outcome:'upstream_error'});
   store.audit({...base,actor:'admin',action:'bot.request',outcome:'help'});store.audit({...base,question:'@Shiny help',action:'bot.request',outcome:'help'});
   store.audit({...base,action:'ai.response',outcome:'fallback'});store.support.importHistory('admin');store.support.importHistory('admin');
-  assert.equal(store.support.counts().pending,2);assert.equal(store.db.prepare('SELECT COUNT(*) n FROM admin_alert_jobs').get().n,0);
+  assert.equal(store.support.counts().pending,1);assert.equal(store.db.prepare('SELECT COUNT(*) n FROM admin_alert_jobs').get().n,0);
 });
 test('HTTP queue and Admin destinations require login and CSRF; signed failures persist exactly one case',async t=>{
-  const store=setup(t),sent=[];const {app,worker}=await createApp({config,store,shipx:new ShipXClient({demo:true}),line:{reply:async(_token,_text,message)=>sent.push(message)}});
+  const store=setup(t),sent=[];const {app,worker}=await createApp({config,store,shipx:{findOrder:async()=>{throw new Error('ShipX unavailable');}},line:{reply:async(_token,_text,message)=>sent.push(message)}});
   const server=app.listen(0,'127.0.0.1');await new Promise(r=>server.once('listening',r));t.after(async()=>{await worker.stop();await new Promise(r=>server.close(r));});
   const base=`http://127.0.0.1:${server.address().port}`,get=(url,options)=>fetch(base+url,options);
   assert.equal((await get('/api/admin/support')).status,401);
   const login=await get('/api/login',{method:'POST',headers:{Origin:config.origin,'Content-Type':'application/json'},body:JSON.stringify({username:'admin',password:config.adminPassword})});
   const session=await login.json(),headers={Cookie:login.headers.get('set-cookie').split(';')[0],Origin:config.origin,'Content-Type':'application/json','X-CSRF-Token':session.csrf};
   assert.equal((await get('/api/admin/admin-alerts',{method:'PUT',headers:{...headers,'X-CSRF-Token':'wrong'},body:JSON.stringify({enabled:true,groupId:adminGroup})})).status,403);
-  const bot='U'+'f'.repeat(32),event={webhookEventId:'support-webhook',type:'message',timestamp:Date.now(),replyToken:'reply',source:{type:'group',groupId,userId:user},message:{type:'text',text:'@Shiny คำถามที่ไม่รู้จัก',mention:{mentionees:[{index:0,length:6,type:'user',userId:bot,isSelf:true}]}}};
+  const bot='U'+'f'.repeat(32),event={webhookEventId:'support-webhook',type:'message',timestamp:Date.now(),replyToken:'reply',source:{type:'group',groupId,userId:user},message:{type:'text',text:'@Shiny order SO001',mention:{mentionees:[{index:0,length:6,type:'user',userId:bot,isSelf:true}]}}};
   const body=JSON.stringify({destination:bot,events:[event,event]});
   assert.equal((await get('/webhook',{method:'POST',headers:{'Content-Type':'application/json','X-Line-Signature':createHmac('sha256',config.lineSecret).update(body).digest('base64')},body})).status,200);
   await worker.tick();assert.equal(sent.length,1);assert.equal(store.support.counts().pending,1);

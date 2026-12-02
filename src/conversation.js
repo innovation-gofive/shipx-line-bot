@@ -1,4 +1,5 @@
 const persona = require('./bot-persona.json');
+const { permittedCapabilities } = require('./capabilities');
 
 const USER_ID = /^U[a-f0-9]{32}$/i;
 const template = (value, fields) => value.replace(/\{(\w+)\}/g, (_, key) => fields[key] ?? '');
@@ -6,13 +7,17 @@ const template = (value, fields) => value.replace(/\{(\w+)\}/g, (_, key) => fiel
 function conversationReply({ text, group, userId, store }) {
   if (typeof text !== 'string') return null;
   const clean = text.trim().replace(/[?!！？。]+$/u, '').trim();
-  const greetingName = /^(?:สวัสดี|หวัดดี|ดีครับ|ดีค่ะ|hello|hi)[\s,]*(?:ครับ|ค่ะ|คับ|จ้า)?[\s,]*((?:ผม|ฉัน|เรา|หนู)\s*ชื่อ\s*.+)$/iu.exec(clean);
+  const capabilities = permittedCapabilities(group);
+  const capabilityText = capabilities.length ? capabilities.map(feature => `• ${feature.detail}`).join('\n') :
+    'ตอนนี้กลุ่มยังไม่ได้เปิดสิทธิ์ดูข้อมูล ให้แอดมินช่วยตั้งค่าสิทธิ์ก่อนน้า';
+  const introduction = `ชื่อ ${persona.name} ค่ะ ✨ ${persona.introduction}\nกลุ่มนี้ Shiny ช่วยได้ตามนี้เลย\n${capabilityText}`;
+  const greetingName = /^(?:สวัสดี|หวัดดี|ดีครับ|ดีค่ะ|ดีค้าบ|ดีงับ|ฮัลโหล|hello|hi|hey)[\s,]*(?:ครับ|ค่ะ|คับ|ค้าบ|จ้า|ค่า|คะ|ฮะ)?[\s,]*((?:(?:(?:ผม|ฉัน|เรา|หนู)\s*)?ชื่อ(?:เล่น)?|เรียก(?:ผม|ฉัน|เรา|หนู)ว่า|my name is|call me)\s*.+)$/iu.exec(clean);
   if (greetingName) {
     const remembered = conversationReply({ text: greetingName[1], group, userId, store });
-    return `สวัสดีค่ะ 🌼 ${remembered}\nShiny ทำงานร่วมกับ ShipX พร้อมช่วยดูแลออเดอร์และสต๊อกให้ค่ะ`;
+    return `ฮัลโหลล ✨ ${remembered}\nShiny ทำงานร่วมกับ ShipX พร้อมช่วยตามสิทธิ์ของกลุ่มนี้เลย`;
   }
   if (/^(?:ขอบคุณ|ขอบใจ|เก่งมาก|น่ารัก|เยี่ยม|สุดยอด|ขอบคุณมาก|thank(?:s| you)|good (?:job|bot))(?:\s*(?:นะ|มาก|ค่ะ|ครับ|คับ|จ้า|ค่า|คะ|เลย))*[!！.]*$/iu.test(clean)) {
-    return 'ยินดีเลยค่ะ 💛 Shiny ดีใจที่ได้ช่วยนะคะ อยากเช็กอะไรใน ShipX ต่อ บอกได้เลยค่ะ';
+    return 'ยินดีเลยย 💛 Shiny ดีใจที่ได้ช่วย มีอะไรให้เช็กต่อใน ShipX เรียกได้เลยน้า';
   }
   const canRemember = USER_ID.test(userId || '');
   if (/^(?:ลืมชื่อ(?:ผม|ฉัน|เรา|หนู)?|ลบชื่อ(?:ผม|ฉัน|เรา|หนู)?|forget my name)(?:\s*(?:ให้หน่อย|หน่อย|ด้วย|ครับ|ค่ะ))*$/i.test(clean)) {
@@ -23,31 +28,33 @@ function conversationReply({ text, group, userId, store }) {
     const name = canRemember && store.rememberedName(group, userId);
     return name ? template(persona.recallTemplate, { name }) : persona.missingNameReply;
   }
-  const naming = /^(?:(?:ผม|ฉัน|เรา|หนู)\s*ชื่อ|เรียก(?:ผม|ฉัน|เรา|หนู)ว่า|my name is|call me)\s*(.+)$/iu.exec(clean);
-  if (naming) {
-    const name = naming[1].replace(/(?:\s*(?:นะครับ|นะคะ|ครับ|ค่ะ|คับ|นะ))$/u, '').trim();
+  const naming = /^(?:(?:(?:ผม|ฉัน|เรา|หนู)\s*)?ชื่อ(?:เล่น)?(?:ว่า)?|เรียก(?:ผม|ฉัน|เรา|หนู)ว่า|my name is|call me)\s*[:：]?\s*(.+)$/iu.exec(clean);
+  if (naming && !/^(?:อะไร|ไร|ใคร)/u.test(naming[1].trim())) {
+    const name = naming[1].replace(/[\p{Extended_Pictographic}\uFE0F\u200D\s]+$/u, '').replace(/(?:\s*(?:นะครับ|นะคะ|ครับ|ค่ะ|ค้าบ|คับ|จ้า|งับ|นะ))$/u, '').trim();
     if (!/^[\p{L}\p{M}][\p{L}\p{M} .'-]{0,59}$/u.test(name)) return 'บอกชื่อที่ต้องการให้เรียกสั้น ๆ ได้เลยค่ะ';
-    if (!canRemember) return 'กรุณาบอกชื่อจากบัญชี LINE ของคุณในกลุ่ม เพื่อให้ Shiny จำชื่อได้ค่ะ';
+    if (!canRemember) return `ยินดีที่ได้รู้จักคุณ${name}น้า 💛`;
     store.rememberName(group, userId, name);
     return template(persona.rememberedTemplate, { name });
   }
   if (/^(?:สวัสดี|หวัดดี|ดีจ้า|ดีครับ|ดีค่ะ|hello|hi|hey)(?:\s*(?:ครับ|ค่ะ|คะ|คับ|จ้า|ค่า|บอท|Shiny|Shini))*$/i.test(clean)) {
     const name = canRemember && store.rememberedName(group, userId);
-    return template(persona.greetingTemplate, { customer: name ? `คุณ${name}` : '', botName: persona.name });
+    return template(persona.greetingTemplate, { customer: name ? `คุณ${name}` : '', botName: persona.name,
+      suggestion: capabilities.length ? `วันนี้ให้ช่วยดู${capabilities.map(feature => feature.label).join(' / ')}ดีน้า` : 'วันนี้มีอะไรอยากคุยกับ Shiny บ้าง' });
   }
   if (/^(?:(?:คุณ|บอท|เธอ|นาย|น้อง)\s*)?(?:ชื่อ(?:ว่า)?อะไร|ชื่อไร|เป็นใคร|แนะนำตัว)(?:\s*(?:ครับ|ค่ะ|คะ|หน่อย|ให้หน่อย|ได้ไหม))*$|^who are you$|^what(?:'s| is) your name$/i.test(clean)) {
-    return `ชื่อ ${persona.name} ค่ะ ${persona.introduction}ค่ะ`;
+    return introduction;
   }
   if (/^(?:(?:คุณ|บอท|เธอ|นาย|น้อง)\s*)?อายุ\s*(?:เท่าไหร่|เท่าไร|กี่ปี)(?:\s*(?:แล้ว|ครับ|ค่ะ|คะ|คับ))*$|^how old are you$/i.test(clean)) return persona.ageDescription;
   if (/ทำอะไรได้|ช่วยอะไรได้|ถามอะไรได้|ตอบอะไรได้|รู้(?:เรื่อง)?อะไร|ความสามารถ|what can you do|\bcapabilities\b/i.test(clean)) {
-    const capabilities = [];
-    if (group.order_enabled) capabilities.push('ตรวจสถานะออเดอร์และเลขพัสดุ');
-    if (group.stock_enabled) capabilities.push('เช็กจำนวนพร้อมขายจาก SKU หรือบาร์โค้ด ดูภาพรวมสต๊อกและสินค้าถึงจุด Reorder');
-    if (group.report_enabled) capabilities.push('สรุปออเดอร์ ยอดยกเลิก ความคืบหน้าแพ็ค งานจัดส่งรายวัน และยอดขาย');
-    capabilities.push('จำชื่อที่คุณบอก แนะนำตัว และคุยทักทาย');
-    return `${persona.name} ช่วยได้ตามสิทธิ์ของกลุ่มนี้ค่ะ\n${capabilities.map(item => `• ${item}`).join('\n')}`;
+    return `${introduction}\nคุยทักทายหรือบอกชื่อให้ Shiny จำในกลุ่มนี้ได้ด้วยนะ 💛`;
   }
   return null;
 }
 
-module.exports = { conversationReply, persona };
+function fallbackConversation(group, restrictedFeature) {
+  const topics = permittedCapabilities(group).map(feature => feature.label);
+  const opening = restrictedFeature ? `กลุ่มนี้ยังไม่มีสิทธิ์${restrictedFeature}น้า` : 'เรื่องนี้ Shiny ยังช่วยตอบไม่ได้';
+  return `${opening} 💛 ${topics.length ? `ลองถามเรื่อง${topics.join(' / ')}ของบริษัทในกลุ่มนี้แทนได้เลย` : 'ลองถามอย่างอื่นหรือคุยทักทายกับ Shiny ได้เลย'} มีอะไรให้ช่วยอีกไหม`;
+}
+
+module.exports = { conversationReply, fallbackConversation, persona };

@@ -1,5 +1,6 @@
-const { shippingOrderSections } = require('./shipping-report');
+const { shippingOrderSections, shippingPlatforms, expressPlatform } = require('./shipping-report');
 const { statusTheme } = require('./status');
+const { stockCoverage } = require('./stock-report');
 const ink = '#172338', muted = '#667489', accent = '#0B62BE', warning = '#9C420E';
 const number = new Intl.NumberFormat('th-TH');
 const money = new Intl.NumberFormat('th-TH', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
@@ -40,7 +41,11 @@ function card(title, subtitle, sections, note, altDetail = subtitle, metric, foo
       contents: {
         type: 'bubble', size: 'mega',
         header: box([text('SHINY  ×  SHIPX', {size:'xxs',weight:'bold',color:theme.color || '#FFD36C'}),
-          text(title, { size: 'lg', weight: 'bold', color: theme.color || '#FFFFFF' }), text('ผู้ช่วยดูแลงานคลังของคุณ', { color: theme.color || '#D6E2F2', size: 'xxs' })],
+          ...(theme.logo ? [box([
+            { type: 'image', url: theme.logo, size: 'xxs', aspectRatio: '1:1', flex: 0 },
+            text(title, { size: 'lg', weight: 'bold', color: theme.color || '#FFFFFF', flex: 1, gravity: 'center' }),
+          ], { layout: 'horizontal', spacing: 'sm' })] : [text(title, { size: 'lg', weight: 'bold', color: theme.color || '#FFFFFF' })]),
+          text('ผู้ช่วยดูแลงานคลังของคุณ', { color: theme.color || '#D6E2F2', size: 'xxs' })],
           { backgroundColor: theme.background || '#172C49', paddingTop: '20px', paddingBottom: '18px', paddingStart: '20px', paddingEnd: '20px' }),
         body: box([text(subtitle, { size: theme.color ? 'lg' : 'md', weight:'bold', color:ink }),
           ...(metric ? [box([text(metric.value, { size: 'xxl', weight: 'bold', color: metric.warning ? warning : accent }), text(metric.label, { size: 'xs', color: muted })],
@@ -73,53 +78,70 @@ function orderReply(order, companyName) {
     `${order.orderNo} · ${order.status}`, undefined, companyName || undefined, theme), { status: order.status });
 }
 
-function stockOverviewReply(report, reorderOnly = false, companyName = '', page = 0) {
+function stockOverviewReply(report, reorderOnly = false, companyName = '', page = 0, url) {
   const start = page * 8;
-  const rows = reorderOnly ? report.reorder.slice(start, start + 8).map(item => [item.sku, `${fmt(item.ready)} / ${fmt(item.reorderPoint)}`, true]) : [
+  const rows = [
     ['SKU ทั้งหมด', fmt(report.totalSkus)], ['มีพร้อมขาย', fmt(report.readySkus)],
     ['พร้อมขายหมด', fmt(report.outOfStockSkus), report.outOfStockSkus > 0],
     ['ถึงจุด Reorder', fmt(report.reorderSkus), report.reorderSkus > 0],
   ];
-  if (!rows.length) rows.push(['ผลการตรวจ', 'ยังไม่มี SKU ถึงจุด Reorder']);
-  return card(reorderOnly ? '🔔 สินค้าถึงจุด Reorder' : '📦 ภาพรวมสต็อก', companyName || 'ข้อมูลของบริษัทในกลุ่มนี้', [{
-    heading: reorderOnly ? 'พร้อมขาย / จุด Reorder' : 'ตรวจจำนวนพร้อมขาย', rows,
-    detail: reorderOnly && report.reorderSkus > 8 ? `แสดง ${start + 1}–${Math.min(start + 8, report.reorderSkus)} จาก ${fmt(report.reorderSkus)} SKU` : undefined,
-  }], `${reorderOnly ? 'ถึงจุดเมื่อจำนวนพร้อมขาย ≤ Reorder Point ของ ShipX' : 'นับเฉพาะจำนวนพร้อมขาย'}${report.missingThresholdSkus ? ` · ยังไม่มีจุด Reorder ${fmt(report.missingThresholdSkus)} SKU` : ''}`,
-  `${fmt(report.reorderSkus)} SKU ถึงจุด Reorder`, { label: reorderOnly ? 'ควรเติมสินค้า' : 'จำนวน SKU', value: fmt(reorderOnly ? report.reorderSkus : report.totalSkus), warning: reorderOnly && report.reorderSkus > 0 }, companyName || undefined);
+  const sections = reorderOnly ? report.reorder.slice(start, start + 8).map(item => ({
+    heading: [item.sku, item.name?.slice(0, 60)].filter(Boolean).join(' · '),
+    rows: [
+      ['พอขายได้', stockCoverage(item).label, true], ['พร้อมขาย', `${fmt(item.ready)} หน่วย`],
+      ...(item.qtyToOrder > 0 ? [['แนะนำเติม', `${fmt(item.qtyToOrder)} หน่วย`, true]] : []),
+    ], detail: item.avgDay > 0 ? `ใช้เฉลี่ย ${fmt(item.avgDay)} หน่วย/วัน` :
+      stockCoverage(item).days === null ? 'ยังไม่มีอัตราใช้สำหรับประเมินจำนวนวัน' : 'จำนวนวันที่พอขายตามข้อมูล ShipX',
+  })) : [{ heading: 'เช็กจำนวนพร้อมขาย', rows }];
+  if (!sections.length) sections.push({ rows: [['ผลการตรวจ', 'ยังไม่มี SKU ถึงจุด Reorder']] });
+  const pageNote = reorderOnly && report.reorderSkus > 8 ? `แสดง ${start + 1}–${Math.min(start + 8, report.reorderSkus)} จาก ${fmt(report.reorderSkus)} SKU · ` : '';
+  const reply = card(reorderOnly ? '🔔 สินค้าที่ควรเติม' : '📦 ภาพรวมสต็อก', companyName || 'ข้อมูลของบริษัทในกลุ่มนี้', sections,
+    `${pageNote}${reorderOnly ? 'จำนวนวันเป็นค่าประมาณจากข้อมูลยอดใช้ของ ShipX' : 'นับเฉพาะจำนวนพร้อมขาย'}${report.missingThresholdSkus ? ` · ยังไม่มีจุด Reorder ${fmt(report.missingThresholdSkus)} SKU` : ''}`,
+    `${fmt(report.reorderSkus)} SKU ควรเติม`, { label: reorderOnly ? 'ควรเติมสินค้า' : 'จำนวน SKU', value: fmt(reorderOnly ? report.reorderSkus : report.totalSkus), warning: reorderOnly && report.reorderSkus > 0 }, companyName || undefined);
+  if (url) reply.message.contents.body.contents.push(text('ดูรายละเอียดสต็อกทั้งหมด ›', { size: 'xs', color: accent, align: 'center', margin: 'sm',
+    action: { type: 'uri', label: 'ดูรายละเอียดสต็อกทั้งหมด', uri: url } }));
+  return reply;
 }
 
 function stockReply(stock) {
   const rows = [['SKU', stock.sku]];
   if (stock.name) rows.push(['สินค้า', stock.name]);
-  return withVariables(card('📦 ข้อมูลสต๊อกสินค้า', 'เช็กจำนวนพร้อมขายให้แล้วค่ะ', [{ rows }],
-    stock.ready > 0 ? 'ยอดพร้อมขาย ณ เวลาที่สอบถามค่ะ' : 'ขณะนี้ยังไม่มีสินค้าพร้อมขายค่ะ',
+  rows.push(['พอขายได้', stockCoverage(stock).label]);
+  if (Number.isFinite(stock.avgDay)) rows.push(['ใช้เฉลี่ยต่อวัน', `${fmt(stock.avgDay)} หน่วย`]);
+  if (stock.qtyToOrder > 0) rows.push(['แนะนำเติม', `${fmt(stock.qtyToOrder)} หน่วย`, true]);
+  return withVariables(card('📦 เช็กสต็อกให้แล้ว', 'พร้อมขายเท่าไหร่ พอขายได้อีกกี่วัน', [{ rows }],
+    stock.ready > 0 ? 'จำนวนวันเป็นค่าประมาณจากข้อมูลยอดใช้ของ ShipX' : 'สินค้าพร้อมขายหมดแล้ว ให้ทีมช่วยเช็กการเติมสินค้าได้เลย',
     `${stock.sku} · พร้อมขาย ${fmt(stock.ready)}`, { label: 'จำนวนพร้อมขาย', value: fmt(stock.ready), warning: stock.ready <= 0 }), { ready: fmt(stock.ready) });
 }
 
 function overviewReply(days, offset = 0) {
   const hasPending = days.some(d => d.unpacked || d.awaitingShipment || d.attention);
   const hasUnknown = days.some(d => d.unknown);
-  const subtitle = hasPending ? 'ยังมีออเดอร์ที่ต้องดำเนินการค่ะ' :
+  const status = hasPending ? 'ยังมีออเดอร์ที่ต้องดำเนินการค่ะ' :
     hasUnknown ? 'มีบางออเดอร์ที่ยังแยกสถานะไม่ได้ค่ะ' : 'ไม่พบออเดอร์ค้างในสถานะที่ตรวจได้ค่ะ';
+  const dayLabels = ['วันนี้', 'เมื่อวาน', 'สองวันก่อน'];
+  const subtitle = days.length === 1 ? `${dayLabels[offset]} · ${dateLabel(days[0].date)}` : 'สรุปออเดอร์ก่อน 14:00 น. รายวัน';
   const sections = days.map((day, i) => ({
-    heading: `${['วันนี้', 'เมื่อวาน', 'สองวันก่อน'][offset + i]} · ${dateLabel(day.date)}`,
+    heading: days.length > 1 ? `${dayLabels[offset + i]} · ${dateLabel(day.date)}` : undefined,
     rows: [
-      ['ออเดอร์ทั้งหมด', fmt(day.total)],
-      ['ยกเลิก', Number.isInteger(day.cancelled) ? fmt(day.cancelled) : 'ยังตรวจสอบไม่ได้'],
-      ['ออเดอร์ใช้งาน', Number.isInteger(day.cancelled) ? fmt(day.total - day.cancelled) : 'ยังตรวจสอบไม่ได้'],
+      ...(days.length > 1 ? [['ออเดอร์ทั้งหมด', fmt(day.total)]] : []),
+      ['ยกเลิก', Number.isInteger(day.cancelled) ? fmt(day.cancelled) : 'ยังตรวจสอบไม่ได้', false, { color: '#E11D48' }],
+      ['แพ็คแล้ว', fmt(day.packed ?? day.awaitingShipment + day.complete - (day.cancelled || 0)), false, { color: '#059669' }],
       ['ยังไม่แพ็ค', fmt(day.unpacked), day.unpacked > 0],
-      ['แพ็คแล้วรอส่ง', fmt(day.awaitingShipment), day.awaitingShipment > 0],
-      ['ปิดงานแล้ว', fmt(day.complete - (day.cancelled || 0))],
-      ['มีปัญหา / คืน', fmt(day.attention), day.attention > 0],
+      ['มีปัญหา / ของหมด', fmt(day.problems ?? day.attention), (day.problems ?? day.attention) > 0, { color: '#E11D48' }],
+      ...(day.returns ? [['อยู่ระหว่างคืน / คืนแล้ว', fmt(day.returns)]] : []),
       ...(day.unknown ? [['ต้องตรวจเพิ่ม', fmt(day.unknown), true]] : []),
     ],
-    detail: 'แต่ละออเดอร์นับในสถานะเดียว ยอดสถานะรวมเท่ากับออเดอร์ใช้งาน',
   }));
-  return withVariables(card('📋 ภาพรวมออเดอร์', subtitle, sections, 'ใช้วันที่สั่งซื้อ (OrderDate) ตามเวลาไทย'), {
-    total: fmt(days.reduce((sum, day) => sum + day.total, 0)),
+  const reply = withVariables(card('📋 สรุปออเดอร์ก่อน 14:00 น.', subtitle, sections,
+    'นับเวลาที่ลูกค้าสั่งก่อน 14:00 น. (เวลาไทย) · แพ็คแล้วรวมออเดอร์ที่ส่งออกแล้ว', status,
+    days.length === 1 ? { label: 'ออเดอร์ทั้งหมดก่อน 14:00 น.', value: `${fmt(days[0].total)} ออเดอร์` } : undefined), {
+    cutoff: '14:00', total: fmt(days.reduce((sum, day) => sum + day.total, 0)),
     unpacked: fmt(days.reduce((sum, day) => sum + day.unpacked, 0)),
     unknown: fmt(days.reduce((sum, day) => sum + day.unknown, 0)),
   });
+  reply.view.fixedOrder = true;
+  return reply;
 }
 
 function salesReply(report) {
@@ -166,24 +188,32 @@ function shippingReply(report, issuesOnly = false, notificationTime = null) {
   });
 }
 
-function dailyShippedReply(report, companyName, notificationTime, assetBase) {
+function dailyShippedReply(report, companyName, notificationTime, assetBase, url) {
   const date = dateLabel(report.date);
+  const asset = name => assetBase ? new URL(`/assets/platforms/${name}.png?v=2`, assetBase).href : undefined;
+  const expressOrders = (report.orders || []).filter(order => order.channel === 'express');
+  const expressTotal = report.express || 0;
+  const completeExpress = expressOrders.length === expressTotal;
   const rows = [
-    ['Shopee', fmt(report.shopee)],
-    ['Lazada', fmt(report.lazada)],
-    ['TikTok', fmt(report.tiktok)],
-    ['Express (B2C)', fmt(report.express)],
-    ['B2B', fmt(report.b2b)],
-    ...(report.other ? [['อื่น ๆ', fmt(report.other)]] : []),
+    ...shippingPlatforms.flatMap(([platform, label, logo]) => [
+      [label, fmt(report[platform] || 0), logo],
+      [`${label} (Express)`, fmt(completeExpress ? expressOrders.filter(order => expressPlatform(order) === platform).length : platform === 'other' ? expressTotal : 0), logo || 'delivery'],
+    ]),
+    ['B2B', fmt(report.b2b), 'delivery'],
     ...(report.unknownType ? [['ยังไม่ระบุประเภท', fmt(report.unknownType)]] : []),
-  ].filter(([, value]) => value !== '0').map(([label, value]) => [label, value, false,
-    { logo: assetBase && ['Shopee', 'Lazada', 'TikTok'].includes(label) ? new URL(`/assets/platforms/${label.toLowerCase()}.png`, assetBase).href : undefined }]);
+  ].filter(([, value]) => value !== '0').map(([label, value, logo]) => [label, value, false,
+    { logo: logo ? asset(logo) : undefined }]);
   if (!rows.length) rows.push(['ยังไม่มีงานจัดส่ง', '—']);
   const detail = report.b2bExpress ? `ยอด B2B รวม Express ${fmt(report.b2bExpress)} ออเดอร์` : undefined;
   const sections = [{ rows, detail }, { rows: [['Total', fmt(report.total)]], emphasis: true }];
-  return card(`🚚 สรุปงานที่จัดส่ง ${date}`, companyName, sections,
+  const reply = card(`${assetBase ? '' : '🚚 '}สรุปงานที่จัดส่ง ${date}`, companyName, sections,
     `นับออเดอร์ที่สแกนส่งออกครบทุกกล่องถึง ${notificationTime} น. (เวลาไทย)`,
-    `${companyName} · ${fmt(report.total)} ออเดอร์`);
+    `${companyName} · ${fmt(report.total)} ออเดอร์`, undefined, undefined, { logo: asset('delivery') });
+  if (url && report.total) reply.message.contents.body.contents.push(text('ดูออเดอร์ที่จัดส่งแล้ว ›', {
+    size: 'xs', color: accent, align: 'center', margin: 'sm',
+    action: { type: 'uri', label: 'ดูออเดอร์ที่จัดส่งแล้ว', uri: url },
+  }));
+  return reply;
 }
 
 function shippingFollowUpReply(groups, date, notificationTime, url) {
@@ -191,18 +221,21 @@ function shippingFollowUpReply(groups, date, notificationTime, url) {
   const subtitle = `กำหนดส่ง ${dateLabel(date)} · รอบ ${notificationTime} น. (เวลาไทย)`;
   const groupsByType = shippingOrderSections(groups);
   const total = groupsByType.reduce((sum, group) => sum + group.count, 0);
-  const sections = groupsByType.map(({ label, stages }) => ({
+  if (!total) return card('✅ จัดส่งครบแล้ว', 'ออเดอร์วันนี้จัดส่งทั้งหมดแล้ว', [],
+    `กำหนดส่ง ${dateLabel(date)} · รอบ ${notificationTime} น.`, 'ออเดอร์วันนี้จัดส่งทั้งหมดแล้ว',
+    undefined, 'Shiny × ShipX', { color: '#047857', background: '#D1FAE5' });
+  const sections = groupsByType.filter(group => group.count).map(({ label, stages }) => ({
     heading: label,
-    rows: stages.filter(stage => stage.key !== 'unknown' || stage.orders.length)
+    rows: stages.filter(stage => stage.orders.length)
       .map(({ name, orders }) => [name, fmt(orders.length), orders.length > 0]),
   }));
   const summary = card(title, subtitle, sections, 'สถานะล่าสุดที่ ShipX รายงานในรอบนี้',
     `${dateLabel(date)} · ${fmt(total)} ออเดอร์`, { label: 'ยังไม่ได้จัดส่ง', value: `${fmt(total)} ออเดอร์`, warning: total > 0 });
   if (url && total) {
-    summary.message.contents.body.contents.push({
-      type: 'button', style: 'primary', color: accent, height: 'sm',
+    summary.message.contents.body.contents.push(text('ดูรายการออเดอร์ ›', {
+      size: 'xs', color: accent, align: 'center', margin: 'sm',
       action: { type: 'uri', label: 'ดูรายการออเดอร์', uri: url },
-    });
+    }));
   }
   return summary;
 }

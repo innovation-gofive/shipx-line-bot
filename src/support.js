@@ -98,9 +98,8 @@ class SupportDesk {
     if (this.db.prepare("SELECT id FROM support_migrations WHERE id='history-v1'").get()) return;
     this.store.transaction(() => {
       const rows = this.db.prepare(`SELECT * FROM audit WHERE question IS NOT NULL AND question!='' AND actor!=?
-        AND (action='bot.request' AND outcome='help' OR
-          action IN ('order.lookup','stock.lookup','stock.overview','stock.reorder','report.overview','report.shipping','report.shipping_issues','report.daily_shipped','report.sales')
-          AND outcome IN ('upstream_error','stock_unavailable','ambiguous','search_limit','configuration_required')) ORDER BY id`).all(adminUsername || 'admin');
+        AND action IN ('order.lookup','stock.lookup','stock.overview','stock.reorder','report.overview','report.shipping','report.shipping_issues','report.daily_shipped','report.sales')
+        AND outcome IN ('upstream_error','stock_unavailable','ambiguous','search_limit','configuration_required') ORDER BY id`).all(adminUsername || 'admin');
       for (const row of rows) {
         if (!/^U[a-f0-9]{32}$/i.test(row.actor || '') || /^(?:@\S+\s*)?(?:help|ช่วยเหลือ|วิธีใช้)?$/i.test(row.question.trim())) continue;
         const group = this.store.group(row.group_id);
@@ -108,7 +107,7 @@ class SupportDesk {
         this.db.prepare(`INSERT OR IGNORE INTO support_cases(request_id,group_id,company_id,group_name,company_name,mapping_revision,actor,question,reason,detail,created_at,updated_at,source)
           VALUES(?,?,?,?,?,?,?,?,?,?,?,?,'history')`).run(`audit:${row.id}`,group.id,row.company_id,group.name || group.id,
           this.db.prepare('SELECT name FROM companies WHERE id=?').get(row.company_id)?.name || `Company ${row.company_id}`,
-          -1,row.actor,row.question,row.outcome==='help'?'unsupported':row.outcome,row.detail,row.at,row.at);
+          -1,row.actor,row.question,row.outcome,row.detail,row.at,row.at);
       }
       this.db.prepare("INSERT INTO support_migrations VALUES('history-v1')").run();
     });
@@ -135,7 +134,7 @@ class SupportDesk {
       const url = new URL('/', origin);
       if (job.kind === 'question') {
         const item = this.db.prepare('SELECT * FROM support_cases WHERE id=?').get(job.case_id);
-        if (!item || item.status === 'resolved') { this.db.prepare("UPDATE admin_alert_jobs SET state='cancelled' WHERE job_key=?").run(job.job_key); continue; }
+        if (!item || item.status === 'resolved' || item.reason === 'unsupported') { this.db.prepare("UPDATE admin_alert_jobs SET state='cancelled' WHERE job_key=?").run(job.job_key); continue; }
         url.searchParams.set('view','unanswered'); url.searchParams.set('case',item.id);
         reply = card('💬 คำถามรอ Admin', `${caseNumber(item.id)} · ${item.company_name}`,
           [{ rows:[['กลุ่มลูกค้า',item.group_name],['สาเหตุ',reasons[item.reason] || 'ต้องตรวจสอบเพิ่มเติม']],detail:item.question }],

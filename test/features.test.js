@@ -106,7 +106,7 @@ test('daily overview requests each Bangkok date and separates packing, shipping,
     if (url.pathname !== DAILY_ENDPOINT) return new Response('', { status: 404 });
     assert.equal(url.pathname, DAILY_ENDPOINT); assert.deepEqual(url.searchParams.getAll('companyIds'), ['101']);
     const from = url.searchParams.get('fromDate'), to = url.searchParams.get('toDate');
-    seen.push(from); assert.equal(to, from.slice(0,10) + 'T23:59:59.999+07:00');
+    seen.push(from); assert.equal(to, from.slice(0,10) + 'T13:59:59.999+07:00');
     return response(daily(url));
   });
   const results = await client.orderOverview(101, 3, now);
@@ -123,7 +123,7 @@ test('overview keeps cancelled orders in the gross total and shows the remainder
   }) }));
   const rows = await client.orderOverview(101, 1, now);
   const reply = require('../src/replies').overviewReply(rows);
-  assert.match(reply.text, /ออเดอร์ทั้งหมด: 127\nยกเลิก: 5\nออเดอร์ใช้งาน: 122/);
+  assert.match(reply.text, /ออเดอร์ทั้งหมดก่อน 14:00 น.: 127 ออเดอร์\nยกเลิก: 5\nแพ็คแล้ว: 122/);
 });
 
 test('overview uses a complete company-scoped order list by order date without status filters', async () => {
@@ -210,7 +210,7 @@ test('LINE client submits the Flex card from a scoped report without including o
     assert.equal(replyToken,'test-token');
     assert.equal(messages.length,1);
     assert.equal(messages[0].type,'flex');
-    assert.match(messages[0].altText,/ภาพรวมออเดอร์/);
+    assert.match(messages[0].altText,/สรุปออเดอร์ก่อน 14:00/);
     assert.equal(messages[0].contents.body.contents.filter(x=>x.type==='box').length,3);
     assert(Buffer.byteLength(JSON.stringify(messages[0].contents))<30000);
     return response({});

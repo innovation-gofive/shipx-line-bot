@@ -1,0 +1,30 @@
+:root { font: 15px/1.55 system-ui,Tahoma,sans-serif; color:#172338; background:#f0f4f9; }
+* { box-sizing:border-box; }
+body { margin:0; padding:clamp(16px,3vw,40px); }
+main { max-width:1440px; margin:auto; }
+header { background:#172c49; color:white; border-radius:20px; padding:24px 28px; }
+h1,p { margin:0; } h1 { font-size:clamp(25px,4vw,34px); }
+.brand { color:#ffd36c; font-size:11px; font-weight:800; letter-spacing:1px; }
+#company { font-size:18px; margin-top:5px; } header .muted { color:#d6e2f2; margin-top:5px; }
+.muted,.note { color:#667489; font-size:12px; } .note { margin-top:12px; }
+#status { padding:24px; }
+.summary { display:grid; grid-template-columns:repeat(4,1fr); gap:12px; margin:20px 0; }
+.summary-card { background:white; border:1px solid #e0e8f2; border-radius:14px; padding:16px 20px; display:flex; flex-direction:column; }
+.summary-card span { color:#667489; font-size:12px; } .summary-card strong { color:#0b62be; font-size:28px; }
+.filters { display:flex; flex-wrap:wrap; gap:12px; align-items:end; margin-bottom:12px; }
+label { display:flex; flex-direction:column; gap:5px; color:#4b5f77; font-size:12px; }
+label:first-child { flex:1; min-width:200px; }
+input,select { font:inherit; font-size:14px; border:1px solid #d7e2ee; border-radius:9px; padding:10px 12px; background:white; color:#172338; }
+input:focus-visible,select:focus-visible { outline:2px solid #0b62be; outline-offset:2px; }
+#count { margin-bottom:8px; }
+.table-wrap { overflow-x:auto; background:white; border:1px solid #d7e2ee; border-radius:14px; }
+table { border-collapse:collapse; width:100%; min-width:1000px; text-align:left; }
+caption { text-align:left; font-weight:600; padding:16px; }
+th,td { padding:14px 16px; border-top:1px solid #e8edf4; vertical-align:middle; }
+th { background:#f7f9fc; color:#667489; font-size:12px; white-space:nowrap; }
+td { font-size:13px; } td:first-child { min-width:230px; max-width:350px; overflow-wrap:anywhere; }
+td strong,td small { display:block; } td small { color:#667489; font-size:11px; margin-top:3px; }
+.number { text-align:right; font-variant-numeric:tabular-nums; } .coverage { white-space:nowrap; font-weight:700; }
+.badge { border-radius:20px; padding:4px 9px; white-space:nowrap; font-size:11px; }
+.risk { background:#fff1f2; color:#e11d48; } .good { background:#ecfdf5; color:#047857; } .risk-text { color:#c2410c; }
+@media(max-width:650px) { .summary { grid-template-columns:repeat(2,1fr); } header { padding:20px; } .filters label { flex:1; } }

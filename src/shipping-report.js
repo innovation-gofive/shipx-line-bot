@@ -12,6 +12,7 @@ function shippingOrderSections(orders) {
 }
 
 function renderShippingReport({ companyName, day, time, orders }) {
+  if (orders.kind === 'shipped') return renderShippedReport({ companyName, day, time, orders: orders.items });
   const sections = shippingOrderSections(orders);
   const total = sections.reduce((sum, section) => sum + section.count, 0);
   const groups = sections.filter(section => section.count).map(section => `
@@ -34,6 +35,32 @@ function renderShippingReport({ companyName, day, time, orders }) {
   </header>${groups || '<p class="empty">ไม่มีออเดอร์ที่ต้องติดตามในรอบนี้</p>'}`;
 }
 
+const channelNames = { shopee: 'Shopee', lazada: 'Lazada', tiktok: 'TikTok', lineShopping: 'LINE Shopping', express: 'Express', b2b: 'B2B', b2bExpress: 'B2B Express', other: 'อื่น ๆ', unknownType: 'ยังไม่ระบุประเภท' };
+const shippingPlatforms = [
+  ['shopee', 'Shopee', 'shopee'], ['lazada', 'Lazada', 'lazada'], ['tiktok', 'TikTok', 'tiktok'],
+  ['lineShopping', 'LINE Shopping', 'line-shopping'], ['other', 'อื่น ๆ', null],
+];
+const expressPlatform = order => shippingPlatforms.some(([key]) => key === order.platform) ? order.platform : 'other';
+function renderShippedReport({ companyName, day, time, orders }) {
+  const channels = Object.entries(channelNames).flatMap(([key, name]) => key === 'express' ?
+    shippingPlatforms.map(([platform, label]) => ({ name: `${label} (Express)`, rows: orders.filter(order => order.channel === 'express' && expressPlatform(order) === platform) })) :
+    [{ name, rows: orders.filter(order => order.channel === key) }]).filter(group => group.rows.length);
+  return `<header class="report-header"><h1>ออเดอร์ที่จัดส่งแล้ว</h1>
+    <p class="company">${escape(companyName)}</p>
+    <p class="report-time">วันที่จัดส่ง ${escape(day.split('-').reverse().join('/'))} · ถึง ${escape(time)} น. (เวลาไทย)</p>
+    <p class="report-total"><strong>${number.format(orders.length)}</strong> ออเดอร์</p></header>
+    ${channels.map(group => `<section class="order-group"><h2>${group.name}<span>${number.format(group.rows.length)} ออเดอร์</span></h2>
+      <table aria-label="ออเดอร์ที่จัดส่งแล้ว ${group.name}"><thead><tr><th scope="col">เลขออเดอร์</th><th scope="col">ประเภท</th></tr></thead>
+      <tbody>${group.rows.map(order => `<tr><td>${escape(order.orderNo)}</td><td>${escape(order.type)}</td></tr>`).join('')}</tbody></table></section>`).join('')}`;
+}
+
+function shippedReportLink(store, group, report, time, origin, now = Date.now(), source = 'notification') {
+  if (!report.total || !origin || !Array.isArray(report.orders) || report.orders.length !== report.total) return undefined;
+  const link = new URL('/shipping-orders', origin);
+  link.hash = store.saveShippingReport(group, report.date, time, { kind: 'shipped', source, items: report.orders }, now);
+  return link.href;
+}
+
 function shippingReportPage(preview) {
   const assets = preview ? '../public/' : '/';
   return `<!doctype html>
@@ -42,7 +69,7 @@ function shippingReportPage(preview) {
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="robots" content="noindex,nofollow,noarchive">
-  <title>ออเดอร์ที่ยังไม่ได้จัดส่ง | ShipX</title>
+  <title>รายการออเดอร์ | ShipX</title>
   <link rel="stylesheet" href="${assets}shipping-orders.css">
   ${preview ? '' : '<script src="/shipping-orders.js" defer></script>'}
 </head>
@@ -55,4 +82,4 @@ function shippingReportPage(preview) {
 </html>`;
 }
 
-module.exports = { shippingOrderSections, renderShippingReport, shippingReportPage };
+module.exports = { shippingOrderSections, renderShippingReport, shippingReportPage, shippedReportLink, shippingPlatforms, expressPlatform };

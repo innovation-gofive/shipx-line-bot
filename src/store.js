@@ -41,6 +41,12 @@ class Store {
         token_hash TEXT PRIMARY KEY, group_id TEXT NOT NULL REFERENCES groups(id), company_id INTEGER NOT NULL,
         day TEXT NOT NULL, time TEXT NOT NULL, orders TEXT NOT NULL, expires_at INTEGER NOT NULL
       );
+      CREATE TABLE IF NOT EXISTS stock_reports (
+        token_hash TEXT PRIMARY KEY, group_id TEXT NOT NULL REFERENCES groups(id), company_id INTEGER NOT NULL,
+        report TEXT NOT NULL, expires_at INTEGER NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS stock_reports_expiry ON stock_reports(expires_at);
+      CREATE INDEX IF NOT EXISTS stock_reports_group ON stock_reports(group_id);
       CREATE TABLE IF NOT EXISTS bot_actions (
         token_hash TEXT PRIMARY KEY, group_id TEXT NOT NULL, company_id INTEGER NOT NULL,
         revision INTEGER NOT NULL, action TEXT NOT NULL, expires_at INTEGER NOT NULL
@@ -106,6 +112,7 @@ class Store {
       WHERE excluded.last_seen >= groups.last_seen`).run(id, timestamp, Date.now(), leaving ? 0 : 1);
     if (leaving && this.db.prepare('UPDATE groups SET active=0, revision=revision+1 WHERE id=? AND last_seen<=?').run(id, timestamp).changes) {
       this.db.prepare('DELETE FROM shipping_reports WHERE group_id=?').run(id);
+      this.db.prepare('DELETE FROM stock_reports WHERE group_id=?').run(id);
       this.db.prepare('DELETE FROM user_profiles WHERE group_id=?').run(id);
     }
   }
@@ -142,6 +149,7 @@ class Store {
         this.db.prepare('DELETE FROM shipping_reports WHERE group_id=?').run(id);
       }
       if (companyId !== current.company_id || !active) this.db.prepare('DELETE FROM user_profiles WHERE group_id=?').run(id);
+      if (companyId !== current.company_id || !active || !stockEnabled) this.db.prepare('DELETE FROM stock_reports WHERE group_id=?').run(id);
       this.audit({ actor, groupId: id, companyId, action: 'mapping.update', outcome: active && (orderEnabled || stockEnabled || reportEnabled) ? 'enabled' : 'disabled' });
       return this.group(id);
     });
@@ -195,12 +203,29 @@ class Store {
     return token;
   }
   shippingReport(token, now = Date.now()) {
-    const row = this.db.prepare(`SELECT r.day, r.time, r.orders, COALESCE(c.name, g.name) AS companyName
+    const row = this.db.prepare(`SELECT r.day, r.time, r.orders, g.shipping_summary_enabled AS summaryEnabled, COALESCE(c.name, g.name) AS companyName
       FROM shipping_reports r JOIN groups g ON g.id = r.group_id AND g.company_id = r.company_id
       LEFT JOIN companies c ON c.id = r.company_id
       WHERE r.token_hash = ? AND r.expires_at > ? AND g.active = 1 AND g.bot_present = 1
-        AND g.report_enabled = 1 AND g.shipping_summary_enabled = 1`).get(reportTokenHash(token), now);
-    return row && { ...row, orders: JSON.parse(row.orders) };
+        AND g.report_enabled = 1`).get(reportTokenHash(token), now);
+    if (!row) return null;
+    const orders = JSON.parse(row.orders);
+    if (!row.summaryEnabled && !(orders.kind === 'shipped' && orders.source === 'reply')) return null;
+    return { day: row.day, time: row.time, companyName: row.companyName, orders };
+  }
+  saveStockReport(group, report, now = Date.now()) {
+    const token = randomBytes(32).toString('hex');
+    this.db.prepare('INSERT INTO stock_reports(token_hash,group_id,company_id,report,expires_at) VALUES(?,?,?,?,?)')
+      .run(reportTokenHash(token), group.id, group.company_id, JSON.stringify({ at: now, items: report.items }), now + 86400000);
+    return token;
+  }
+  stockReport(token, now = Date.now()) {
+    const row = this.db.prepare(`SELECT r.report, COALESCE(c.name,g.name) AS companyName
+      FROM stock_reports r JOIN groups g ON g.id=r.group_id AND g.company_id=r.company_id
+      LEFT JOIN companies c ON c.id=r.company_id
+      WHERE r.token_hash=? AND r.expires_at>? AND g.active=1 AND g.bot_present=1 AND g.stock_enabled=1`)
+      .get(reportTokenHash(token), now);
+    return row && { companyName: row.companyName, ...JSON.parse(row.report) };
   }
   cleanup() {
     const now = Date.now();
@@ -209,6 +234,7 @@ class Store {
     this.db.prepare('DELETE FROM audit WHERE at<?').run(now - 90 * 86400000);
     this.db.prepare('DELETE FROM user_profiles WHERE updated_at<?').run(now - 90 * 86400000);
     this.db.prepare('DELETE FROM shipping_reports WHERE expires_at<=?').run(now);
+    this.db.prepare('DELETE FROM stock_reports WHERE expires_at<=?').run(now);
     this.db.prepare('DELETE FROM bot_actions WHERE expires_at<=?').run(now);
     this.db.prepare("DELETE FROM admin_alert_jobs WHERE state!='pending' AND created_at<?").run(now - 90 * 86400000);
     this.db.prepare("DELETE FROM support_cases WHERE status='resolved' AND updated_at<?").run(now - 90 * 86400000);

@@ -12,12 +12,13 @@ const spacing = { xs:'4px', sm:'8px', md:'14px', lg:'18px' };
 function paint(node) {
   if (node.type === 'button') {
     const { label, uri } = node.action;
-    const href = uri.startsWith('https://example.test/shipping-orders#') ? 'shipping-orders-preview.html' : uri;
+    const href = uri?.startsWith('https://example.test/shipping-orders#') ? 'shipping-orders-preview.html' : uri || '#';
     return `<a class="line-button" href="${escape(href)}">${escape(label)}</a>`;
   }
+  if (node.type === 'image') return `<img src="${escape(node.url)}" width="28" height="28" alt="">`;
   const css = [];
   if (node.type === 'text') {
-    css.push('min-width:0', 'overflow-wrap:anywhere', 'white-space:pre-wrap', 'font-size:'+(sizes[node.size] || '14px'));
+    css.push('min-width:0', 'overflow-wrap:anywhere', 'white-space:'+(node.wrap === false ? 'nowrap' : 'pre-wrap'), 'font-size:'+(sizes[node.size] || '14px'));
     if (node.weight === 'bold') css.push('font-weight:700');
     if (node.align) css.push('text-align:'+({end:'right',start:'left',center:'center'}[node.align]));
     if (node.gravity === 'center') css.push('align-self:center');
@@ -26,7 +27,9 @@ function paint(node) {
     if (node[from] != null) css.push(to+':'+node[from]);
   }
   if (node.margin) css.push('margin-top:'+(spacing[node.margin]||node.margin));
-  return '<div style="'+escape(css.join(';'))+'">'+(node.type==='text' ? escape(node.text) : (node.contents||[]).map(paint).join(''))+'</div>';
+  const content = node.type === 'text' ? escape(node.text) : (node.contents || []).map(paint).join('');
+  if (node.action) return '<a style="text-decoration:none;'+escape(css.join(';'))+'" href="'+escape(node.action.uri?.startsWith('https://example.test/shipping-orders#') ? 'shipping-orders-preview.html' : node.action.uri || '#')+'">'+content+'</a>';
+  return '<div style="'+escape(css.join(';'))+'">'+content+'</div>';
 }
 async function main() {
   const shipx=new ShipXClient({demo:true}), now=new Date('2026-11-05T09:00:00Z');
@@ -52,7 +55,21 @@ async function main() {
   const shipped = dailyShippedReply(await shipx.dailyShippedOrders(101, shippingCutoff), 'Ikigai', '18:00');
   const orders = await shipx.shippingFollowUp(101, shippingCutoff);
   const followUp = shippingFollowUpReply(orders, '2026-11-11', '18:00', `https://example.test/shipping-orders#${'1'.repeat(64)}`);
-  const messages = [...(summaryOnly ? [] : samples.map(sample => sample.message)), shipped.message, followUp.message];
+  const compactOnly = process.argv.includes('--compact-cards');
+  let messages = [...(summaryOnly ? [] : samples.map(sample => sample.message)), shipped.message, followUp.message];
+  if (compactOnly) {
+    const { Store } = require('../src/store'), { addChoices } = require('../src/menus');
+    const store = new Store(':memory:'); store.seedDemo();
+    const overview = overviewReply([{ date: '2026-11-30', total: 127, cancelled: 5, packed: 100, unpacked: 20, problems: 2, returns: 0, unknown: 0, attention: 2, awaitingShipment: 10 }]);
+    addChoices(overview, store, store.group('C' + '1'.repeat(32)), ['orders', 'packing', 'delivery'], true);
+    const link = `https://example.test/shipping-orders#${'1'.repeat(64)}`;
+    messages = [
+      shippingFollowUpReply({ b2c: [], b2b: [], unknown: [] }, '2026-11-30', '15:00').message,
+      dailyShippedReply({ date: '2026-11-30', shopee: 10, tiktok: 2, total: 12, lazada: 0, express: 0, b2b: 0 }, 'SIAMPRESS Co., LTD', '15:00', 'http://localhost:3204', link).message,
+      overview.message,
+    ];
+    store.close();
+  }
   const cards=messages.map(message=>{
     const content = [message.contents.header, message.contents.body, message.contents.footer].filter(Boolean).map(paint).join('');
     return '<section><p class="sender">'+escape(persona.name)+'</p><article>'+content+'</article></section>';
@@ -63,10 +80,14 @@ async function main() {
     +(summaryOnly?'<style>main{max-width:750px}.grid{grid-template-columns:repeat(2,minmax(0,1fr))}@media(max-width:500px){.grid{grid-template-columns:1fr}}</style>':'')
     +'<main><h1>'+(summaryOnly?'ตัวอย่างการ์ดใน LINE':'ShipX LINE Bot — ตัวอย่างคำตอบ')+'</h1><p class="lead">'+(useAIPlan && !summaryOnly?'แผนการ์ด AI จำลองตาม schema • ไม่ได้เรียกโมเดลจริง • ':'')+(summaryOnly?'ข้อมูลตัวอย่างจาก Flex Message ของแอป':'ข้อมูลจำลองจาก Flex JSON ของแอป • การแสดงผลจริงให้ตรวจใน LINE อีกครั้ง')+'</p><div class="grid">'+cards+'</div></main></html>';
   mkdirSync('artifacts',{recursive:true});
-  const prefix='artifacts/'+(summaryOnly?'daily-shipped-preview':useAIPlan?'ai-line-cards-preview':'line-cards-preview');
+  const prefix='artifacts/'+(compactOnly?'compact-cards-preview':summaryOnly?'daily-shipped-preview':useAIPlan?'ai-line-cards-preview':'line-cards-preview');
   writeFileSync(prefix+'.html',html);
   writeFileSync(prefix+'.json',JSON.stringify(messages,null,2));
-  writeFileSync('artifacts/shipping-orders-preview.html', shippingReportPage({ companyName: 'Ikigai', day: '2026-11-11', time: '18:00', orders }));
+  writeFileSync('artifacts/shipping-orders-preview.html', shippingReportPage(compactOnly ? {
+    companyName: 'SIAMPRESS Co., LTD', day: '2026-11-30', time: '15:00',
+    orders: { kind: 'shipped', items: Array.from({ length: 12 }, (_, index) => ({ orderNo: `SENT-${index + 1}`, channel: index < 10 ? 'shopee' : 'tiktok', type: 'B2C' })) },
+  } : { companyName: 'Ikigai', day: '2026-11-11', time: '18:00', orders }));
   console.log('Created '+prefix+'.html and .json');
 }
-main().catch(error=>{console.error(error);process.exitCode=1;});
+if (require.main === module) main().catch(error=>{console.error(error);process.exitCode=1;});
+module.exports = { paint };
