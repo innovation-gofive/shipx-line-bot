@@ -5,6 +5,7 @@ const { shipxAuth } = require('./shipx-auth');
 const { orderPage } = require('./order-page');
 const { stockOverview, stockMetrics } = require('./stock-report');
 const { ensureCompanyAccess, accessStatus, verifyMappedAccess } = require('./shipx-access');
+const { fetchOrderTimeline, ORDER_TIMELINE_ENDPOINT } = require('./order-timeline');
 const SEARCH_ENDPOINT = '/api/v2/Order/search';
 const COMPANY_ENDPOINT = '/api/v1/Company/GetListCompany';
 const VARIANT_ENDPOINT = '/api/v2/Product/variant';
@@ -155,14 +156,19 @@ class ShipXClient {
     return json.data.companies.filter(c => isCompanyId(c.companyId)).map(c => ({ id: c.companyId, name: safeText(c.companyName || c.companyId) }));
   }
   async findOrder(companyId, reference) {
+    const result = await this.findOwnedOrder(companyId, reference);
+    return { order: result.order ? publicOrder(result.order) : null, outcome: result.outcome };
+  }
+  // Internal identity resolution is shared by status and history. Never trust a history ID from the message.
+  async findOwnedOrder(companyId, reference, signal = AbortSignal.timeout(15000)) {
     if (!isCompanyId(companyId)) throw new Error('Company scope required');
     if (typeof reference !== 'string' || !REFERENCE.test(reference)) throw new Error('Invalid order reference');
     await ensureCompanyAccess(this,companyId);
     if (this.config.demo) {
       const matches = DEMO_ORDERS.filter(o => o.companyId === companyId && exactMatch(o, reference));
-      return { order: matches.length === 1 ? publicOrder(matches[0]) : null, outcome: matches.length > 1 ? 'ambiguous' : matches.length ? 'found' : 'not_found' };
+      return { order: matches.length === 1 ? matches[0] : null, outcome: matches.length > 1 ? 'ambiguous' : matches.length ? 'found' : 'not_found' };
     }
-    const matches = new Map(), signal = AbortSignal.timeout(15000);
+    const matches = new Map();
     for (let page = 1; page <= 5; page++) {
       const json = await this.get(SEARCH_ENDPOINT, { searchText: reference, companyIds: companyId, pageNumber: page, pageSize: 100 }, signal);
       if (!Array.isArray(json.data?.data) || typeof json.data.hasMore !== 'boolean') throw new Error('Unexpected Order search response contract');
@@ -170,13 +176,22 @@ class ShipXClient {
         // Verify ownership even if the upstream filter is broken. Missing IDs fail closed.
         if (order && order.companyId === companyId && isCompanyId(order.companyId) && exactMatch(order, reference)) {
           if (!isCompanyId(order.orderId)) throw new Error('Order identity missing');
-          matches.set(order.orderId, publicOrder(order));
+          matches.set(order.orderId, order);
         }
       }
       if (matches.size > 1) return { order: null, outcome: 'ambiguous' };
       if (!json.data.hasMore) return { order: matches.values().next().value || null, outcome: matches.size ? 'found' : 'not_found' };
     }
     return { order: null, outcome: 'search_limit' };
+  }
+  async orderTimeline(companyId, reference) {
+    const signal = AbortSignal.timeout(18000);
+    const result = await this.findOwnedOrder(companyId, reference, signal);
+    if (result.outcome !== 'found') return { outcome: result.outcome };
+    const events = this.config.demo ? [1001, 1003, 2001, 2002].map((code, index) => ({
+      status: orderStatus(code).label, timestamp: `2026-12-02T0${index + 1}:00:00Z`,
+    })) : await fetchOrderTimeline(this, result.order.orderId, signal);
+    return { outcome: 'found', order: publicOrder(result.order), events };
   }
   async findStock(companyId, reference) {
     await ensureCompanyAccess(this,companyId);
@@ -459,7 +474,7 @@ class ShipXClient {
   }
 }
 function shippingSummary(date, orders) {
-  const summary = { date, scheduled: orders.length, due: 0, packed: 0, toPack: 0, readyToShip: 0, shipped: 0, cancelled: 0, returns: 0, unknown: 0, problemCount: 0, problems: [] };
+  const summary = { date, scheduled: orders.length, due: 0, packed: 0, toPack: 0, readyToShip: 0, shipped: 0, cancelled: 0, returns: 0, unknown: 0, problemCount: 0, problems: [], followUp: { b2c: [], b2b: [], unknown: [] } };
   for (const order of orders) {
     if (order.status === 3001) { summary.cancelled++; continue; }
     if ([5001, 5002].includes(order.status)) { summary.returns++; continue; }
@@ -476,8 +491,13 @@ function shippingSummary(date, orders) {
         status: orderStatus(order.status).label,
       });
     } else summary.unknown++;
+    if (UNPACKED_STATUSES.includes(order.status) || ![2003, 2004, ...SHIPPED_STATUSES].includes(order.status)) {
+      const type = order.orderType === 1 ? 'b2b' : order.orderType === 0 ? 'b2c' : 'unknown';
+      summary.followUp[type].push({ orderNo: safeText(order.orderDocumentNo || order.orderId),
+        stage: UNPACKED_STATUSES.includes(order.status) ? 'notReady' : 'unknown', status: orderStatus(order.status).label });
+    }
   }
   summary.packedPercent = summary.due ? Math.round(summary.packed * 1000 / summary.due) / 10 : null;
   return summary;
 }
-module.exports = { ShipXClient, SEARCH_ENDPOINT, COMPANY_ENDPOINT, VARIANT_ENDPOINT, STOCK_ENDPOINT, DAILY_ENDPOINT, SALES_ENDPOINT, SHIPPING_ENDPOINT, SHIPPING_HISTORY_ENDPOINT, isCompanyId, exactMatch, reportDates };
+module.exports = { ShipXClient, SEARCH_ENDPOINT, COMPANY_ENDPOINT, VARIANT_ENDPOINT, STOCK_ENDPOINT, DAILY_ENDPOINT, SALES_ENDPOINT, SHIPPING_ENDPOINT, SHIPPING_HISTORY_ENDPOINT, ORDER_TIMELINE_ENDPOINT, isCompanyId, exactMatch, reportDates };

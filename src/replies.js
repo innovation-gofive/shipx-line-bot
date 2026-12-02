@@ -1,6 +1,7 @@
 const { shippingOrderSections, shippingPlatforms, expressPlatform } = require('./shipping-report');
 const { statusTheme } = require('./status');
 const { stockCoverage } = require('./stock-report');
+const { TIMELINE_PAGE_SIZE } = require('./order-timeline');
 const ink = '#172338', muted = '#667489', accent = '#0B62BE', warning = '#9C420E';
 const number = new Intl.NumberFormat('th-TH');
 const money = new Intl.NumberFormat('th-TH', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
@@ -76,6 +77,55 @@ function orderReply(order, companyName) {
   if (order.tracking) rows.push(['เลขพัสดุ', order.tracking]);
   return withVariables(card('📦 สถานะออเดอร์', `เลขออเดอร์ ${order.orderNo}`, [{ rows }], null,
     `${order.orderNo} · ${order.status}`, undefined, companyName || undefined, theme), { status: order.status });
+}
+
+const timelineClock = new Intl.DateTimeFormat('th-TH', { timeZone: 'Asia/Bangkok', day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit', hourCycle: 'h23', calendar: 'gregory' });
+function timelineTime(timestamp) {
+  if (!timestamp) return 'ShipX ไม่ระบุเวลา';
+  if (!/(?:Z|[+-]\d{2}:\d{2})$/i.test(timestamp)) return `${dateLabel(timestamp.slice(0, 10))} ${timestamp.slice(11, 16)}\nAPI ไม่ระบุเขตเวลา`;
+  return `${timelineClock.format(new Date(timestamp))} น. (เวลาไทย)`;
+}
+function orderTimelineReply(result, companyName, page = 0) {
+  const { order, events } = result;
+  if (!events.length) return card('📦 ไทม์ไลน์ออเดอร์', `เลขออเดอร์ ${order.orderNo}`,
+    [{ rows: [['สถานะปัจจุบัน', order.status]] }], 'ShipX ยังไม่มีประวัติการเปลี่ยนสถานะสำหรับออเดอร์นี้', undefined, undefined, companyName);
+  const pages = Math.ceil(events.length / TIMELINE_PAGE_SIZE), selected = Math.max(0, Math.min(page, pages - 1)), start = selected * TIMELINE_PAGE_SIZE;
+  const visible = events.slice().reverse().slice(start, start + TIMELINE_PAGE_SIZE);
+  const note = pages > 1 ? `แสดง ${start + 1}–${start + visible.length} จาก ${events.length} เหตุการณ์ · ดูประวัติเพิ่มเติมได้ด้านล่าง` : `ประวัติที่ ShipX บันทึกไว้ ${events.length} เหตุการณ์`;
+  // Keep the timeline canonical; the AI presenter must not reorder historical events.
+  const reply = { ...card('📋 ไทม์ไลน์ออเดอร์', `เลขออเดอร์ ${order.orderNo}`, [], note,
+    `${order.orderNo} · ${order.status}`, undefined, companyName) };
+  const current = statusTheme(order.status);
+  const rows = visible.map((event, index) => {
+    const latest = start === 0 && index === 0, theme = statusTheme(event.status);
+    const dot = box([], { width: '12px', height: '12px', cornerRadius: '6px', borderWidth: '2px',
+      borderColor: latest ? '#F5B800' : '#C3CBD7', backgroundColor: latest ? '#FFD02E' : '#FFFFFF' });
+    const rail = box([dot, ...(index < visible.length - 1 ? [box([], { width: '2px', height: '48px', backgroundColor: '#E0E5EC', margin: 'xs', offsetStart: '5px' })] : [])],
+      { width: '14px', flex: 0, paddingTop: '5px', spacing: 'none' });
+    return box([rail, box([
+      box([text(event.status, { weight: 'bold', size: 'sm', color: theme.color })],
+        { backgroundColor: theme.background, paddingTop: '5px', paddingBottom: '5px', paddingStart: '10px', paddingEnd: '10px', cornerRadius: '8px' }),
+      text(`${latest ? 'ล่าสุดที่บันทึก · ' : ''}${timelineTime(event.timestamp).replace(' น. (เวลาไทย)', '')}`, { size: 'xs', color: muted }),
+    ], { flex: 1, spacing: 'xs', paddingBottom: index < visible.length - 1 ? '16px' : '0px' })],
+    { layout: 'horizontal', spacing: 'md' });
+  });
+  reply.message.contents.body.contents.splice(1, 0,
+    box([text(`ปัจจุบัน · ${order.status}`, { weight: 'bold', color: current.color })],
+      { backgroundColor: current.background, paddingAll: '12px', cornerRadius: '10px' }),
+    text('ประวัติสถานะ · ล่าสุดอยู่ด้านบน · เวลาไทย', { size: 'xs', color: muted }),
+    box(rows, { spacing: 'none' }));
+  reply.text = [`ไทม์ไลน์ออเดอร์ ${order.orderNo} · สถานะปัจจุบัน: ${order.status}`,
+    ...visible.map(event => `• ${event.status} · ${timelineTime(event.timestamp)}`), note].join('\n');
+  return { ...reply, timelinePage: selected, timelinePages: pages };
+}
+
+// Add after AI presentation, which reconstructs a card from verified sections.
+function addShippingIssuesLink(reply, url) {
+  if (url) reply.message.contents.body.contents.push(text('ดูออเดอร์ที่ต้องติดตามทั้งหมด ›', {
+    size: 'xs', color: accent, align: 'center', margin: 'sm',
+    action: { type: 'uri', label: 'ดูออเดอร์ทั้งหมด', uri: url },
+  }));
+  return reply;
 }
 
 function stockOverviewReply(report, reorderOnly = false, companyName = '', page = 0, url) {
@@ -240,4 +290,4 @@ function shippingFollowUpReply(groups, date, notificationTime, url) {
   return summary;
 }
 
-module.exports = { orderReply, stockReply, overviewReply, salesReply, shippingReply, dailyShippedReply, shippingFollowUpReply, stockOverviewReply, handoffReply, card };
+module.exports = { orderReply, orderTimelineReply, addShippingIssuesLink, stockReply, overviewReply, salesReply, shippingReply, dailyShippedReply, shippingFollowUpReply, stockOverviewReply, handoffReply, card };

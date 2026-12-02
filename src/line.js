@@ -8,13 +8,14 @@ function verifySignature(body, signature, secret) {
 function addressedCommand(message, destination) {
   if (message?.type !== 'text' || typeof message.text !== 'string' || message.text.length > 450) return null;
   const mentions = message.mention?.mentionees;
-  if (!Array.isArray(mentions)) return null;
-  const mention = mentions.find(item => item?.type === 'user' && item.isSelf === true && (!destination || item.userId === destination));
-  if (!mention ||
-      !Number.isInteger(mention.index) || !Number.isInteger(mention.length) || mention.index < 0 || mention.length < 2 ||
-      mention.index + mention.length > message.text.length ||
-      message.text[mention.index] !== '@') return null;
-  const command = (message.text.slice(0, mention.index) + ' ' + message.text.slice(mention.index + mention.length)).trim();
+  const mention = Array.isArray(mentions) && mentions.find(item => item?.type === 'user' && item.isSelf === true && (!destination || item.userId === destination));
+  const validMention = mention && Number.isInteger(mention.index) && Number.isInteger(mention.length) && mention.index >= 0 && mention.length >= 2 &&
+    mention.index + mention.length <= message.text.length && message.text[mention.index] === '@';
+  // The customer explicitly allows calling Shiny by name as well as a genuine LINE mention.
+  const named = !validMention && /(?<![A-Za-z0-9._/@-])@?shiny(?![A-Za-z0-9._/-])/i.exec(message.text);
+  if (!validMention && !named) return null;
+  const start = validMention ? mention.index : named.index, length = validMention ? mention.length : named[0].length;
+  const command = (message.text.slice(0, start) + ' ' + message.text.slice(start + length)).trim();
   return command.length <= 250 ? command : null;
 }
 class LineClient {

@@ -1,0 +1,44 @@
+const { orderStatus } = require('./status');
+const { serviceError } = require('./service-error');
+const ORDER_TIMELINE_ENDPOINT = '/api/v1/Order/{orderId}/status-history';
+const TIMELINE_PAGE_SIZE = 10;
+const TIMELINE_MAX_PAGES = 500;
+const ISO_DATE_TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,7})?(?:Z|[+-]\d{2}:\d{2})?$/i;
+
+function timelineTimestamp(value) {
+  if (typeof value !== 'string' || !ISO_DATE_TIME.test(value)) return null;
+  const local = value.replace(/(?:Z|[+-]\d{2}:\d{2})$/i, '');
+  const parsed = Date.parse(local + 'Z');
+  if (!Number.isFinite(parsed) || new Date(parsed).toISOString().slice(0, 19) !== local.slice(0, 19) || !Number.isFinite(Date.parse(/(?:Z|[+-]\d{2}:\d{2})$/i.test(value) ? value : value + 'Z'))) return null;
+  return value;
+}
+
+// The documented V1 contract has pageNumber/pageSize but no pagination metadata.
+// Fetch until a short page; repeated IDs and a bounded scan fail closed instead of returning a partial history.
+async function fetchOrderTimeline(client, orderId, signal) {
+  const endpoint = ORDER_TIMELINE_ENDPOINT.replace('{orderId}', String(orderId));
+  const error = reason => serviceError('ShipX', endpoint, reason);
+  const seen = new Set(), events = [];
+  let lastTimestamp = -Infinity;
+  for (let pageNumber = 1; pageNumber <= 50; pageNumber++) {
+    const json = await client.get(endpoint, { pageNumber, pageSize: 100, sortDirection: 'asc' }, signal);
+    if (json.data?.orderId !== orderId || !Array.isArray(json.data.timeline) || json.data.timeline.length > 100) throw error('order_history_not_verified');
+    for (const item of json.data.timeline) {
+      if (!Number.isSafeInteger(item?.eventId) || item.eventId < 1 || seen.has(item.eventId) || !Number.isSafeInteger(item.statusCode)) throw error('order_history_event_not_verified');
+      seen.add(item.eventId);
+      const timestamp = timelineTimestamp(item.timestamp);
+      if (timestamp && /(?:Z|[+-]\d{2}:\d{2})$/i.test(timestamp)) {
+        const instant = Date.parse(timestamp);
+        if (instant < lastTimestamp) throw error('order_history_sort_not_verified');
+        lastTimestamp = instant;
+      }
+      // Preserve real status changes, without exposing employee names, emails, reasons or raw payloads.
+      if (item.eventType === 'PACKED_STATUS_PRESERVED' || (item.previousStatusCode === item.statusCode && item.eventType !== 'ORDER_CREATED')) continue;
+      events.push({ status: orderStatus(item.statusCode).label, timestamp });
+    }
+    if (json.data.timeline.length < 100) return events;
+  }
+  throw error('order_history_scan_limit');
+}
+
+module.exports = { fetchOrderTimeline, timelineTimestamp, ORDER_TIMELINE_ENDPOINT, TIMELINE_PAGE_SIZE, TIMELINE_MAX_PAGES };

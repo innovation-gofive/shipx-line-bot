@@ -8,9 +8,13 @@ function conversationReply({ text, group, userId, store }) {
   if (typeof text !== 'string') return null;
   const clean = text.trim().replace(/[?!！？。]+$/u, '').trim();
   const capabilities = permittedCapabilities(group);
-  const capabilityText = capabilities.length ? capabilities.map(feature => `• ${feature.detail}`).join('\n') :
-    'ตอนนี้กลุ่มยังไม่ได้เปิดสิทธิ์ดูข้อมูล ให้แอดมินช่วยตั้งค่าสิทธิ์ก่อนน้า';
-  const introduction = `ชื่อ ${persona.name} ค่ะ ✨ ${persona.introduction}\nกลุ่มนี้ Shiny ช่วยได้ตามนี้เลย\n${capabilityText}`;
+  const topics = { order_enabled: 'สถานะออเดอร์', stock_enabled: 'สต็อกพร้อมขาย', report_enabled: 'รายงานออเดอร์ การจัดส่ง และยอดขาย' };
+  const capabilityText = capabilities.length ? `ช่วยเช็ก${capabilities.map(feature => topics[feature.permission]).join(' / ')}ของกลุ่มนี้ได้` :
+    'กลุ่มนี้ยังไม่ได้เปิดสิทธิ์ดูข้อมูล ให้แอดมินช่วยตั้งค่าก่อนได้เลย';
+  const introduction = `ชื่อ ${persona.name} ค่ะ 💛 เป็นผู้ช่วยที่ทำงานร่วมกับ ShipX\n${capabilityText}จ้าาา`;
+  if (clean === 'วิธีเช็กออเดอร์' && group.order_enabled) {
+    return `เลือก @${persona.name} แล้วพิมพ์ “สถานะออเดอร์ ตามด้วยเลขออเดอร์” หรือ “ไทม์ไลน์ออเดอร์ ตามด้วยเลขออเดอร์” ได้เลยจ้าาา`;
+  }
   const greetingName = /^(?:สวัสดี|หวัดดี|ดีครับ|ดีค่ะ|ดีค้าบ|ดีงับ|ฮัลโหล|hello|hi|hey)[\s,]*(?:ครับ|ค่ะ|คับ|ค้าบ|จ้า|ค่า|คะ|ฮะ)?[\s,]*((?:(?:(?:ผม|ฉัน|เรา|หนู)\s*)?ชื่อ(?:เล่น)?|เรียก(?:ผม|ฉัน|เรา|หนู)ว่า|my name is|call me)\s*.+)$/iu.exec(clean);
   if (greetingName) {
     const remembered = conversationReply({ text: greetingName[1], group, userId, store });
@@ -46,7 +50,7 @@ function conversationReply({ text, group, userId, store }) {
   }
   if (/^(?:(?:คุณ|บอท|เธอ|นาย|น้อง)\s*)?อายุ\s*(?:เท่าไหร่|เท่าไร|กี่ปี)(?:\s*(?:แล้ว|ครับ|ค่ะ|คะ|คับ))*$|^how old are you$/i.test(clean)) return persona.ageDescription;
   if (/ทำอะไรได้|ช่วยอะไรได้|ถามอะไรได้|ตอบอะไรได้|รู้(?:เรื่อง)?อะไร|ความสามารถ|what can you do|\bcapabilities\b/i.test(clean)) {
-    return `${introduction}\nคุยทักทายหรือบอกชื่อให้ Shiny จำในกลุ่มนี้ได้ด้วยนะ 💛`;
+    return introduction;
   }
   return null;
 }

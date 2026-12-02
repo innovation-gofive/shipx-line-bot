@@ -111,6 +111,7 @@ test('scheduled stock alerts retain the exact full snapshot and retry link witho
   const deps = { config, store, clock: () => now, shipx: { stockOverview: async () => { calls++; return report; } }, line: { push: async (_id, message, key) => { messages.push({ message, key }); if (messages.length === 1) throw new Error('Retry'); } } };
   const scheduler = createNotifications(deps); await scheduler.tick(); now = new Date(now.getTime() + 61000); await scheduler.tick();
   assert.equal(calls, 1); assert.deepEqual(messages[0], messages[1]);
+  assert.equal(messages[0].message.quickReply, undefined, 'scheduled stock alerts must not open Quick Reply');
   const link = messages[0].message.contents.body.contents.find(component => component.action?.type === 'uri');
   assert.equal(store.stockReport(new URL(link.action.uri).hash.slice(1), now.getTime()).items.length, report.items.length);
   assert.equal(store.db.prepare('SELECT COUNT(*) AS count FROM stock_reports').get().count, 1);

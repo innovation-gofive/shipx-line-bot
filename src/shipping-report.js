@@ -13,6 +13,8 @@ function shippingOrderSections(orders) {
 
 function renderShippingReport({ companyName, day, time, orders }) {
   if (orders.kind === 'shipped') return renderShippedReport({ companyName, day, time, orders: orders.items });
+  const issuesOnly = orders.kind === 'issues';
+  if (issuesOnly) orders = orders.items;
   const sections = shippingOrderSections(orders);
   const total = sections.reduce((sum, section) => sum + section.count, 0);
   const groups = sections.filter(section => section.count).map(section => `
@@ -28,7 +30,7 @@ function renderShippingReport({ companyName, day, time, orders }) {
         </div>`).join('')}
     </section>`).join('');
   return `<header class="report-header">
-    <h1>ออเดอร์ที่ยังไม่ได้จัดส่ง</h1>
+    <h1>${issuesOnly ? 'ออเดอร์ที่ต้องติดตาม' : 'ออเดอร์ที่ยังไม่ได้จัดส่ง'}</h1>
     <p class="company">${escape(companyName)}</p>
     <p class="report-time">กำหนดส่ง ${escape(day.split('-').reverse().join('/'))} · รอบ ${escape(time)} น. (เวลาไทย)</p>
     <p class="report-total"><strong>${number.format(total)}</strong> ออเดอร์</p>
@@ -61,6 +63,15 @@ function shippedReportLink(store, group, report, time, origin, now = Date.now(),
   return link.href;
 }
 
+function shippingIssuesLink(store, group, report, time, origin, now = Date.now(), source = 'reply') {
+  const items = report.followUp, expected = report.toPack + report.unknown;
+  if (!expected || !origin || !items || !['b2c', 'b2b', 'unknown'].every(key => Array.isArray(items[key])) ||
+      Object.values(items).reduce((sum, rows) => sum + rows.length, 0) !== expected) return undefined;
+  const link = new URL('/shipping-orders', origin);
+  link.hash = store.saveShippingReport(group, report.date, time, { kind: 'issues', source, items }, now);
+  return link.href;
+}
+
 function shippingReportPage(preview) {
   const assets = preview ? '../public/' : '/';
   return `<!doctype html>
@@ -82,4 +93,4 @@ function shippingReportPage(preview) {
 </html>`;
 }
 
-module.exports = { shippingOrderSections, renderShippingReport, shippingReportPage, shippedReportLink, shippingPlatforms, expressPlatform };
+module.exports = { shippingOrderSections, renderShippingReport, shippingReportPage, shippedReportLink, shippingIssuesLink, shippingPlatforms, expressPlatform };

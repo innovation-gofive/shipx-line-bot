@@ -23,9 +23,11 @@ function paint(node) {
     if (node.align) css.push('text-align:'+({end:'right',start:'left',center:'center'}[node.align]));
     if (node.gravity === 'center') css.push('align-self:center');
   } else if (node.type === 'box') css.push('display:flex','flex-direction:'+(node.layout==='horizontal'?'row':'column'),'gap:'+(spacing[node.spacing]||'0'));
-  for (const [from,to] of Object.entries({color:'color',backgroundColor:'background-color',paddingAll:'padding',paddingTop:'padding-top',paddingBottom:'padding-bottom',paddingStart:'padding-left',paddingEnd:'padding-right',cornerRadius:'border-radius',flex:'flex'})) {
+  for (const [from,to] of Object.entries({color:'color',backgroundColor:'background-color',paddingAll:'padding',paddingTop:'padding-top',paddingBottom:'padding-bottom',paddingStart:'padding-left',paddingEnd:'padding-right',cornerRadius:'border-radius',flex:'flex',width:'width',height:'height',borderWidth:'border-width',borderColor:'border-color',offsetStart:'left'})) {
     if (node[from] != null) css.push(to+':'+node[from]);
   }
+  if (node.borderWidth) css.push('border-style:solid','box-sizing:border-box');
+  if (node.offsetStart) css.push('position:relative');
   if (node.margin) css.push('margin-top:'+(spacing[node.margin]||node.margin));
   const content = node.type === 'text' ? escape(node.text) : (node.contents || []).map(paint).join('');
   if (node.action) return '<a style="text-decoration:none;'+escape(css.join(';'))+'" href="'+escape(node.action.uri?.startsWith('https://example.test/shipping-orders#') ? 'shipping-orders-preview.html' : node.action.uri || '#')+'">'+content+'</a>';

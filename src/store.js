@@ -81,9 +81,10 @@ class Store {
     this.cleanup();
   }
   close() { this.db.close(); }
-  saveBotAction(group, action, now = Date.now()) {
+  saveBotAction(group, action, now = Date.now(), ttlMs = 86400000) {
+    if (!Number.isInteger(ttlMs) || ttlMs < 1 || ttlMs > 86400000) throw new Error('Invalid action lifetime');
     const token = randomBytes(24).toString('hex');
-    this.db.prepare('INSERT INTO bot_actions VALUES(?,?,?,?,?,?)').run(reportTokenHash(token), group.id, group.company_id, group.revision, action, now + 86400000);
+    this.db.prepare('INSERT INTO bot_actions VALUES(?,?,?,?,?,?)').run(reportTokenHash(token), group.id, group.company_id, group.revision, action, now + ttlMs);
     return 'shiny:' + token;
   }
   botAction(data, groupId, now = Date.now()) {
@@ -145,8 +146,12 @@ class Store {
         if (e.message.includes('UNIQUE')) throw Object.assign(new Error('บริษัทนี้มีกลุ่มที่เปิดใช้งานอยู่แล้ว กรุณาปิดกลุ่มเดิมก่อน'), { status: 409 });
         throw e;
       }
-      if (companyId !== current.company_id || !canSendReports || shippingSummaryEnabled === false) {
+      if (companyId !== current.company_id || !canSendReports) {
         this.db.prepare('DELETE FROM shipping_reports WHERE group_id=?').run(id);
+      } else {
+        if (shippingSummaryEnabled === false) this.db.prepare(`DELETE FROM shipping_reports WHERE group_id=? AND
+          (json_extract(orders,'$.kind') IS NULL OR (json_extract(orders,'$.kind')='shipped' AND json_extract(orders,'$.source')!='reply'))`).run(id);
+        if (!alertsEnabled) this.db.prepare(`DELETE FROM shipping_reports WHERE group_id=? AND json_extract(orders,'$.kind')='issues' AND json_extract(orders,'$.source')='notification'`).run(id);
       }
       if (companyId !== current.company_id || !active) this.db.prepare('DELETE FROM user_profiles WHERE group_id=?').run(id);
       if (companyId !== current.company_id || !active || !stockEnabled) this.db.prepare('DELETE FROM stock_reports WHERE group_id=?').run(id);
@@ -180,7 +185,7 @@ class Store {
       groups: this.db.prepare('SELECT COUNT(*) AS n FROM groups').get().n,
       active: this.db.prepare('SELECT COUNT(*) AS n FROM groups WHERE active=1 AND (order_enabled=1 OR stock_enabled=1 OR report_enabled=1) AND bot_present=1').get().n,
       pending: this.db.prepare('SELECT COUNT(*) AS n FROM groups WHERE company_id IS NULL AND id NOT IN (SELECT group_id FROM admin_alert_settings WHERE enabled=1 AND group_id IS NOT NULL)').get().n,
-      queries: this.db.prepare("SELECT COUNT(*) AS n FROM audit WHERE action IN ('order.lookup','stock.lookup','report.overview','report.sales','report.shipping','report.shipping_issues','report.daily_shipped') AND at>?").get(Date.now() - 86400000).n,
+      queries: this.db.prepare("SELECT COUNT(*) AS n FROM audit WHERE action IN ('order.lookup','order.timeline','stock.lookup','report.overview','report.sales','report.shipping','report.shipping_issues','report.daily_shipped') AND at>?").get(Date.now() - 86400000).n,
       queue: this.db.prepare("SELECT COUNT(*) AS n FROM jobs WHERE state IN ('pending','processing')").get().n,
     };
   }
@@ -203,14 +208,16 @@ class Store {
     return token;
   }
   shippingReport(token, now = Date.now()) {
-    const row = this.db.prepare(`SELECT r.day, r.time, r.orders, g.shipping_summary_enabled AS summaryEnabled, COALESCE(c.name, g.name) AS companyName
+    const row = this.db.prepare(`SELECT r.day, r.time, r.orders, g.shipping_summary_enabled AS summaryEnabled, g.alerts_enabled AS alertsEnabled, COALESCE(c.name, g.name) AS companyName
       FROM shipping_reports r JOIN groups g ON g.id = r.group_id AND g.company_id = r.company_id
       LEFT JOIN companies c ON c.id = r.company_id
       WHERE r.token_hash = ? AND r.expires_at > ? AND g.active = 1 AND g.bot_present = 1
         AND g.report_enabled = 1`).get(reportTokenHash(token), now);
     if (!row) return null;
     const orders = JSON.parse(row.orders);
-    if (!row.summaryEnabled && !(orders.kind === 'shipped' && orders.source === 'reply')) return null;
+    if (orders.kind === 'issues') {
+      if (orders.source !== 'reply' && !(orders.source === 'notification' && row.alertsEnabled)) return null;
+    } else if (!row.summaryEnabled && !(orders.kind === 'shipped' && orders.source === 'reply')) return null;
     return { day: row.day, time: row.time, companyName: row.companyName, orders };
   }
   saveStockReport(group, report, now = Date.now()) {

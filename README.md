@@ -15,13 +15,23 @@ npm run demo
 
 อ่าน [คู่มือตั้งค่าและสอน AI](AI_SETUP_GUIDE.md) สำหรับสร้าง Project/API key, ตั้งค่า Coolify, เพิ่มตัวอย่างคำถาม และทดสอบ AI สองช่วงด้วยข้อมูลจำลอง
 
+## Quick Reply ใน LINE
+
+เพิ่ม `quickReply.items` เฉพาะข้อความตอบหลังผู้ใช้แท็กบอทหรือพิมพ์เรียก `Shiny` เท่านั้น ไม่แนบในแจ้งเตือนอัตโนมัติหรือคำตอบจากการกดปุ่ม ไม่ต้องเพิ่ม Environment Variable หรือสร้าง Rich Menu ใหม่ ใช้ Webhook และ LINE Channel Token เดิม ปุ่มเรียงเป็น `Order` (ภาพรวมออเดอร์วันนี้), `Stock` (ภาพรวมสต็อกปัจจุบัน), `Report` (รายงานจัดส่งวันนี้), `Help` (ตัวอย่างคำถามตามสิทธิ์ของกลุ่ม) โดยซ่อนปุ่มข้อมูลที่กลุ่มไม่มีสิทธิ์ ส่วน Help แสดงเสมอในกลุ่มที่เปิดใช้งาน
+
+หลังอัปโค้ดและ Redeploy ให้ทดสอบบน LINE iOS/Android โดยแท็ก `@Shiny help` หรือพิมพ์ `Shiny help` แล้วกดปุ่มด้านล่าง ปุ่ม Quick Reply ใช้ Postback ที่ผูกกลุ่ม บริษัท และ revision ของสิทธิ์ อายุ 30 วินาที หลังหมดอายุต้องเรียก Shiny ใหม่ ปุ่มและลิงก์ในตัวการ์ดใช้ระยะเวลาเดิม เมื่อเปลี่ยนสิทธิ์ให้ส่งคำถามใหม่เพื่อรับปุ่มชุดใหม่
+
+LINE ไม่มี API กำหนดเวลาซ่อน Quick Reply ระบบจึงหมดอายุการใช้งานปุ่มที่ 30 วินาที แต่ภาพปุ่มอาจยังอยู่จนกว่าจะกดหรือมีข้อความใหม่ในกลุ่ม พิมพ์ `@Shiny help` หรือ `Shiny help` เพื่อแสดงอีกครั้ง อ้างอิง [LINE Quick Reply](https://developers.line.biz/en/docs/messaging-api/using-quick-reply/)
+
 ## ขอบเขต API จากไฟล์แนบ
 
 - V1: `GET /api/v1/Company/GetListCompany` อ่าน `data.companies[].companyId/companyName`
 - V2: `GET /api/v2/Order/search` ส่ง `searchText`, `companyIds`, `pageNumber`, `pageSize` และอ่าน `data.data[]`, `data.hasMore`
+- Timeline: `GET /api/v1/Order/{orderId}/status-history` หลังตรวจเลขออเดอร์และบริษัทจากผลค้นหา อ่านประวัติทุกหน้าตาม `pageNumber/pageSize` และแสดงเป็นการ์ดเดียวพร้อมเส้นไทม์ไลน์แนวตั้ง สถานะล่าสุดอยู่ด้านบน ครั้งละไม่เกิน 10 เหตุการณ์ มีปุ่มดูประวัติก่อนหน้าหากประวัติยาว ไม่สร้างสถานะหรือเวลาย้อนหลังขึ้นเอง
 - สต๊อก: `GET /api/v2/Product/variant` ตรวจบริษัทของ Product Master แล้วใช้คู่ ID สินค้าเทียบกับแถวใน `GET /api/v1/stock-analytics` ก่อนอ่านยอด
 - รายงาน: `GET /api/v2/Report/daily` และ `GET /api/v2/Report/order/summary` มี `appliedCompanyIds` สำหรับตรวจบริษัทของตัวเลขรวม
 - กำหนดส่งและความคืบหน้าแพ็ค: `POST /api/v3/Order/list/order-platform` กรอง ShippingDate แล้วตรวจ companyId / shippingDate ของแต่ละแถวและอ่านทุกหน้าก่อนคำนวณ ผู้ใช้ยืนยันว่า ShippingDate คือวันที่กำหนดส่ง
+- การ์ดออเดอร์ที่ต้องติดตามมีลิงก์เปิดรายการครบทุกออเดอร์จาก snapshot เดียวกับยอดบนการ์ด ทั้งการสอบถามและการแจ้งเตือนอัตโนมัติ ลิงก์หมดอายุใน 24 ชั่วโมงและหยุดเปิดเมื่อเพิกถอนสิทธิ์หรือเปลี่ยนบริษัทของกลุ่ม
 - เอกสารไม่ระบุ server URL; ต้องยืนยัน Base URL และวิธี authentication ก่อนใช้งานจริง ตัว client รองรับส่ง X-API-Key และ Bearer พร้อมกัน
 
 ใน LINE ให้เลือกแท็ก `@Shiny` จากรายชื่อก่อนพิมพ์ เช่น `ออเดอร์ SO001 ให้หน่อย`, `เช็กสต๊อก SKU001`, `สรุปออเดอร์ค้างวันนี้และย้อนหลัง 2 วัน` หรือ `รายงานยอดขายวันนี้` ในหน้าทดสอบ Admin พิมพ์เฉพาะคำถามได้ การตอบใช้ Flex Message พร้อมข้อความภาษาไทยตามข้อมูล ShipX และตารางสถานะใน Appendix 15.1

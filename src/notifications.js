@@ -1,6 +1,6 @@
 const { randomUUID } = require('node:crypto');
-const { shippingReply, dailyShippedReply, shippingFollowUpReply, stockOverviewReply } = require('./replies');
-const { shippedReportLink } = require('./shipping-report');
+const { shippingReply, addShippingIssuesLink, dailyShippedReply, shippingFollowUpReply, stockOverviewReply } = require('./replies');
+const { shippedReportLink, shippingIssuesLink } = require('./shipping-report');
 const { stockReportLink } = require('./stock-page');
 const { addChoices, addReorderPage } = require('./menus');
 const { reportDates, SHIPPING_ENDPOINT, SHIPPING_HISTORY_ENDPOINT } = require('./shipx');
@@ -116,6 +116,7 @@ function createNotifications({ config, store, shipx, line, tokens = null, clock 
             reply = generated.reply;
           }
           if (!matches()) { finish('cancelled'); return; }
+          addShippingIssuesLink(reply, shippingIssuesLink(store, group, report, scheduledTime, config.origin, clock().getTime(), 'notification'));
           savePayload(reply.message);
         }
         job = record();

@@ -1,9 +1,9 @@
-const { SEARCH_ENDPOINT, VARIANT_ENDPOINT, STOCK_ENDPOINT, DAILY_ENDPOINT, SALES_ENDPOINT, SHIPPING_ENDPOINT, SHIPPING_HISTORY_ENDPOINT } = require('./shipx');
+const { SEARCH_ENDPOINT, VARIANT_ENDPOINT, STOCK_ENDPOINT, DAILY_ENDPOINT, SALES_ENDPOINT, SHIPPING_ENDPOINT, SHIPPING_HISTORY_ENDPOINT, ORDER_TIMELINE_ENDPOINT } = require('./shipx');
 const { parseCommand, interpret, createClassifier, HELP } = require('./intent');
 const { createPresenter } = require('./ai-response');
-const { orderReply, stockReply, overviewReply, salesReply, shippingReply, dailyShippedReply, stockOverviewReply, handoffReply } = require('./replies');
-const { shippedReportLink } = require('./shipping-report');
-const { helpReply, addChoices, addReorderPage, choiceByKey, relatedChoices } = require('./menus');
+const { orderReply, orderTimelineReply, addShippingIssuesLink, stockReply, overviewReply, salesReply, shippingReply, dailyShippedReply, stockOverviewReply, handoffReply } = require('./replies');
+const { shippedReportLink, shippingIssuesLink } = require('./shipping-report');
+const { helpReply, questionExamplesReply, addChoices, addReorderPage, addTimelineNavigation, choiceByKey, relatedChoices, addQuickReplies } = require('./menus');
 const { stockReportLink } = require('./stock-page');
 const { failureReason } = require('./service-error');
 const { NOTIFICATION_TIME_ZONE } = require('./notification-time');
@@ -13,6 +13,7 @@ const NOT_FOUND = 'ไม่พบ Order นี้ในบริษัทที
 const GROUP_ID = /^C[0-9a-f]{32}$/i;
 const features = {
   order: { permission: 'order_enabled', action: 'order.lookup', endpoint: SEARCH_ENDPOINT, label: 'สอบถามสถานะออเดอร์' },
+  order_timeline: { permission: 'order_enabled', action: 'order.timeline', endpoint: ORDER_TIMELINE_ENDPOINT, label: 'ดูประวัติสถานะออเดอร์' },
   stock: { permission: 'stock_enabled', action: 'stock.lookup', endpoint: VARIANT_ENDPOINT + ' + ' + STOCK_ENDPOINT, label: 'สอบถามสต๊อก' },
   stock_overview: { permission: 'stock_enabled', action: 'stock.overview', endpoint: STOCK_ENDPOINT, label: 'ดูภาพรวมสต๊อก' },
   stock_reorder: { permission: 'stock_enabled', action: 'stock.reorder', endpoint: STOCK_ENDPOINT, label: 'ดูสินค้าถึงจุด Reorder' },
@@ -23,17 +24,18 @@ const features = {
   daily_shipped: { permission: 'report_enabled', action: 'report.daily_shipped', endpoint: SHIPPING_HISTORY_ENDPOINT, label: 'ดูรายงานจัดส่งรายวัน' },
 };
 function active(group) { return !!(group?.active && group.bot_present && group.company_id); }
-async function answerCommand({ store, shipx, groupId, text, actor = null, question, classify = null, present = null, actionPage = 0, escalate = false, requestId = null }) {
+async function answerCommand({ store, shipx, groupId, text, actor = null, question, classify = null, present = null, actionPage = 0, escalate = false, requestId = null, quickReplyEnabled = false }) {
   const group = store.group(groupId);
   const audit = { actor, groupId, companyId: group?.company_id || null, action: 'bot.request',
     question: String(question ?? text ?? '').slice(0, 450).toWellFormed() };
-  const plain = text => ({ text, revision: group?.revision });
+  const complete = reply => ({ ...(quickReplyEnabled ? addQuickReplies(reply, store, group) : reply), revision: group?.revision });
+  const plain = text => complete({ text });
   const handoff = (reason, detail = null) => {
     const current = store.group(groupId);
     if (!active(current) || current.company_id !== group.company_id || current.revision !== group.revision) return plain('การตั้งค่ากลุ่มเปลี่ยนระหว่างสอบถาม กรุณาลองใหม่อีกครั้งค่ะ');
     const item = escalate && requestId ? store.support.create({ requestId, group, actor, question:audit.question, reason, detail }) : null;
     if (item) store.audit({ ...audit, action:'support.open',outcome:'open',reference:String(item.id) });
-    return { ...handoffReply(item?.id, group.company_name,reason), revision:group.revision };
+    return complete(handoffReply(item?.id, group.company_name,reason));
   };
   if (!active(group)) {
     store.audit({ ...audit, outcome: 'denied' });
@@ -60,7 +62,7 @@ async function answerCommand({ store, shipx, groupId, text, actor = null, questi
     const explicitHelp = !text.trim() || /^(?:help|วิธีใช้|ช่วยเหลือ)$/i.test(text.trim());
     store.audit({ ...audit, outcome: explicitHelp ? 'help' : 'conversation_fallback' });
     if (!explicitHelp) return plain(fallbackConversation(group));
-    return { ...helpReply(store, group, !/^(?:help|วิธีใช้|ช่วยเหลือ)$/i.test(text.trim())), revision: group.revision };
+    return complete(text.trim() ? questionExamplesReply(store, group) : helpReply(store, group, true));
   }
   const feature = features[command.type];
   audit.action = feature.action;
@@ -78,13 +80,17 @@ async function answerCommand({ store, shipx, groupId, text, actor = null, questi
     return plain(fallbackConversation(group, feature.label));
   }
   if (!stillAllowed()) return changed();
-  let reply, outcome, nextStockPage = null, configurationRequired = false, accessUnavailable = false;
+  let reply, outcome, issuesReport, nextStockPage = null, configurationRequired = false, accessUnavailable = false;
   audit.endpoint = feature.endpoint;
   try {
     if (command.type === 'order') {
       const result = await shipx.findOrder(group.company_id, command.reference);
       outcome = result.outcome;
       if (outcome === 'found') reply = orderReply(result.order, group.company_name);
+    } else if (command.type === 'order_timeline') {
+      const result = await shipx.orderTimeline(group.company_id, command.reference);
+      outcome = result.outcome;
+      if (outcome === 'found') reply = orderTimelineReply(result, group.company_name, Number.isInteger(actionPage) && actionPage > 0 ? actionPage : 0);
     } else if (command.type === 'stock') {
       const result = await shipx.findStock(group.company_id, command.reference);
       outcome = result.outcome;
@@ -97,7 +103,9 @@ async function answerCommand({ store, shipx, groupId, text, actor = null, questi
       if (command.type === 'stock_reorder' && (page + 1) * 8 < report.reorderSkus) nextStockPage = page + 1;
       outcome = 'success';
     } else if (['shipping', 'shipping_issues'].includes(command.type)) {
-      reply = shippingReply(await shipx.shippingProgress(group.company_id, new Date(), command.offset || 0), command.type === 'shipping_issues');
+      const report = await shipx.shippingProgress(group.company_id, new Date(), command.offset || 0);
+      reply = shippingReply(report, command.type === 'shipping_issues');
+      if (command.type === 'shipping_issues') issuesReport = report;
       outcome = 'success';
     } else if (command.type === 'daily_shipped') {
       const now = new Date(),offset=command.offset || 0;
@@ -137,8 +145,10 @@ async function answerCommand({ store, shipx, groupId, text, actor = null, questi
   if (!stillAllowed()) return changed();
   store.audit({ ...audit, outcome });
   if (reply) {
+    if (issuesReport) addShippingIssuesLink(reply, shippingIssuesLink(store, group, issuesReport, bangkokTime.format(new Date()), shipx.config?.origin));
+    if (command.type === 'order_timeline') addTimelineNavigation(reply, store, group, command.reference);
     if (nextStockPage !== null) addReorderPage(reply, store, group, nextStockPage);
-    return { ...addChoices(reply, store, group, relatedChoices(command.type), true), revision: group.revision };
+    return complete(addChoices(reply, store, group, relatedChoices(command.type), true));
   }
   if (configurationRequired) return handoff('configuration_required', audit.detail);
   if (accessUnavailable) return handoff('company_access_not_verified',audit.detail);
@@ -178,7 +188,7 @@ function createWorker({ config, store, shipx, line, classify = createClassifier(
     limits.set(groupId, bucket);
     for (const [key, item] of limits) if (now - item.start > 120000) limits.delete(key);
     if (++bucket.count > 20) { store.audit({ groupId, action: 'bot.request', outcome: 'rate_limited' }); return; }
-    const result = await answerCommand({ store, shipx, groupId, text: event.command, actionPage: event.actionPage, question: event.question, actor: event.source.userId || null, classify, present, escalate:true, requestId:event.webhookEventId });
+    const result = await answerCommand({ store, shipx, groupId, text: event.command, actionPage: event.actionPage, question: event.question, actor: event.source.userId || null, classify, present, escalate:true, requestId:event.webhookEventId, quickReplyEnabled: !event.actionToken });
     const latest = store.group(groupId);
     if (latest?.revision !== result.revision) return;
     if (Date.now() - receivedAt >= 50000 || Date.now() - event.timestamp >= 55000) {

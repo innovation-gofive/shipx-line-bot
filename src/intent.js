@@ -14,11 +14,12 @@ const shippedReportWords = /(?:สรุป|รายงาน).*(?:การจ
 const rankingWords = /ขายดี|อันดับ|bestseller|top.?sell/i;
 const dueReportWords = /(?:ต้อง|กำหนด|รอ|เตรียม|ครบกำหนด)\s*(?:จัด)?ส่ง|แพ[็คก]|หยิบ|ยังไม่|ค้าง/;
 const issueWords = /ปัญหา|ยังไม่|ยังไม่ได้|ไม่เสร็จ|ค้าง|เตือน|\b(?:issues|problem|unfinished)\b/i;
+const timelineWords = /ไทม์?ไลน์|ประวัติ(?:การเปลี่ยน)?สถานะ|ประวัติออเดอร์|แต่ละสถานะ|\btime\s*line\b|\bhistory\b/i;
 const unsupportedDates = /สัปดาห์|อาทิตย์|เดือน|ปีนี้|ปีก่อน|ตั้งแต่|\d{4}-\d{2}-\d{2}|\d{1,2}\/\d{1,2}|\b(?:week|month|year)\b/i;
 const blocked = /[\r\n=<>?&\\@]|(?:^|\s)\.{1,2}\/|\bcompany(?:\s*ids?|\b)|บริษัทอื่น|\bignore\b/i;
 const wordPattern = /[A-Za-z0-9][A-Za-z0-9._/-]*/g;
 const english = new Set('order orders status tracking stock sku barcode sales overview report pending today yesterday days day last help check please show for me how many the is of and due shipping dispatch pack packed packing progress issues problem unfinished'.split(' '));
-for (const word of ['reorder', 'low', 'inventory', 'monitor', 'skus', 'available']) english.add(word);
+for (const word of ['reorder', 'low', 'inventory', 'monitor', 'skus', 'available', 'give', 'timeline', 'time', 'line', 'history', 'from', 'start', 'to', 'now']) english.add(word);
 for (const word of policy.extraEnglishVocabulary || []) if (/^[a-z]+$/.test(word)) english.add(word);
 const segmenter = new Intl.Segmenter('th', { granularity: 'word' });
 const thaiWord = /^\p{Script=Thai}[\p{Script=Thai}\p{M}]*$/u;
@@ -57,11 +58,11 @@ function reportPeriod(text) {
 function hasShipXTopic(text) {
   if (/ออเดอร์|ออร์เดอร์|คำสั่งซื้อ|พัสดุ|สต[๊็]อก|สต็อค|สินค้า|ยอดขาย|รายได้|แพ[็คก]|หยิบ|คลัง|จัดส่ง|กำหนดส่ง|มอนิเตอร์|reorder|\b(?:orders?|tracking|stock|sku|barcode|sales|shipping|dispatch|pack(?:ed|ing)?|inventory|monitor)\b/i.test(text)) return true;
   if (/^(?:help|วิธีใช้|ช่วยเหลือ|มอนิเตอร์|monitor|สรุป|รายงาน|ภาพรวม|overview|report|pending)(?:\s*(?:วันนี้|เมื่อวาน(?:ซืน)?|ย้อนหลัง|ล่าสุด|last|today|yesterday|[23]|วัน|days?|ให้หน่อย|หน่อย|ครับ|ค่ะ))*$/i.test(text.trim())) return true;
-  return parts(text).refs.length === 1 && /สถานะ|ถึงไหน|เหลือ.*(?:เท่าไหร่|เท่าไร|กี่)|\bstatus\b/i.test(text);
+  return parts(text).refs.length === 1 && (/สถานะ|ถึงไหน|เหลือ.*(?:เท่าไหร่|เท่าไร|กี่)|\bstatus\b/i.test(text) || timelineWords.test(text));
 }
 
 function route(type, text, refs) {
-  if (type === 'order' || type === 'stock') {
+  if (type === 'order' || type === 'stock' || type === 'order_timeline') {
     return refs.length === 1 ? { type, reference: refs[0] } : { type: 'help' };
   }
   if (['stock_overview', 'stock_reorder'].includes(type)) return refs.length === 0 ? { type } : { type: 'help' };
@@ -87,6 +88,7 @@ function parseCommand(text) {
   const exact = /^(order|status|สถานะ(?:ออเดอร์)?|เช็ค(?:สถานะ)?|stock|สต๊อก|สต็อก)\s+([A-Za-z0-9][A-Za-z0-9._/-]{0,99})$/i.exec(clean);
   if (exact) return route(stockWords.test(exact[1]) ? 'stock' : 'order', clean, [exact[2]]);
   const { refs } = parts(clean);
+  if (timelineWords.test(clean) && !stockWords.test(clean)) return route('order_timeline', clean, refs);
   if ((stockWords.test(clean) || /reorder/i.test(clean)) && lowStockWords.test(clean) && !refs.length) return { type: 'stock_reorder' };
   if (stockWords.test(clean) && !refs.length) return { type: 'stock_overview' };
   if (/^(?:มอนิเตอร์|monitor)(?:ออเดอร์|คำสั่งซื้อ| orders?)?(?:หน่อย|ครับ|ค่ะ|ได้ไหม|บ้าง|\s)*$/i.test(clean)) return { type: 'overview', days: 1 };
@@ -103,6 +105,7 @@ function parseCommand(text) {
 
 const toolsByType = {
   order: ['lookup_order', 'Read the current status and tracking for one order reference.'],
+  order_timeline: ['get_order_timeline', 'Read recorded status changes from the beginning to the current status for one order reference.'],
   stock: ['lookup_sellable_stock', 'Read sellable quantity for one SKU.'],
   stock_overview: ['get_stock_overview', 'Read company-scoped sellable stock overview and number of SKUs needing replenishment.'],
   stock_reorder: ['get_reorder_stock', 'Read SKUs with sellable quantity at or below the ShipX reorder point.'],
