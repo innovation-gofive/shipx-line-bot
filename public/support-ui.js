@@ -3,7 +3,7 @@ const supportLink = new URLSearchParams(location.search);
 const supportState = { data:null, busy:false, status:supportLink.has('case')?'all':'pending', query:'', page:1,
   caseId:/^[1-9]\d*$/.test(supportLink.get('case') || '')?Number(supportLink.get('case')):null };
 const supportLabels = { open:'รอรับเรื่อง',in_progress:'กำลังตรวจสอบ',resolved:'ตอบแล้ว / ปิดเรื่อง' };
-const supportReasons = { company_access_not_verified:'ยังยืนยันสิทธิ์ข้อมูลบริษัทไม่ได้',unsupported:'ยังไม่เข้าใจคำถาม',upstream_error:'ตรวจข้อมูลจาก ShipX ไม่สำเร็จ',configuration_required:'ต้องตรวจการตั้งค่า',stock_unavailable:'ตรวจยอดสต๊อกไม่ได้',ambiguous:'ยังระบุรายการเดียวไม่ได้',search_limit:'ค้นหาเกินขอบเขต' };
+const supportReasons = { customer_request:'ลูกค้าฝากข้อความถึง Admin', company_access_not_verified:'ยังยืนยันสิทธิ์ข้อมูลบริษัทไม่ได้',unsupported:'ยังไม่เข้าใจคำถาม',upstream_error:'ตรวจข้อมูลจาก ShipX ไม่สำเร็จ',configuration_required:'ต้องตรวจการตั้งค่า',stock_unavailable:'ตรวจยอดสต๊อกไม่ได้',ambiguous:'ยังระบุรายการเดียวไม่ได้',search_limit:'ค้นหาเกินขอบเขต' };
 const expiryLabel = value => new Intl.DateTimeFormat('th-TH',{day:'numeric',month:'short',year:'numeric',hour:'2-digit',minute:'2-digit',timeZone:'Asia/Bangkok'}).format(value);
 function tokenWarningText(status) {
   if (!status) return '';

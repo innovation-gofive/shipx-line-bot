@@ -25,7 +25,7 @@ test('help and text greetings carry native Quick Reply actions filtered by every
     const group = map({ orderEnabled: !!(mask & 1), stockEnabled: !!(mask & 2), reportEnabled: !!(mask & 4) });
     for (const text of ['help', 'สวัสดี', 'แนะนำตัว']) {
       const reply = await ask(text, {}), labels = actions(reply).map(action => action.label);
-      assert.deepEqual(labels, [...(mask & 4 ? ['Order'] : []), ...(mask & 2 ? ['Stock'] : []), ...(mask & 4 ? ['Report'] : []), 'Help']);
+      assert.deepEqual(labels, [...(mask & 4 ? ['📦 Order'] : []), ...(mask & 2 ? ['📊 Stock'] : []), ...(mask & 4 ? ['🚚 Report'] : []), '💡 Help']);
       for (const item of items(reply)) {
         assert.equal(item.type, 'action'); assert.equal(item.action.type, 'postback'); assert(item.action.label.length <= 20);
         const selection = choiceByKey(store.botAction(item.action.data, groupId));
@@ -39,7 +39,7 @@ test('help and text greetings carry native Quick Reply actions filtered by every
 test('the fixed menu respects report permissions, expires at 30 seconds and leaves the full-details link in the card', async t => {
   const { store, map, ask } = setup(t); map({ reportEnabled: false });
   const reply = await ask('ภาพรวมสต็อก'), list = actions(reply);
-  assert.deepEqual(list.map(action => action.label), ['Stock', 'Help']);
+  assert.deepEqual(list.map(action => action.label), ['📊 Stock', '💡 Help']);
   assert(list.every(action => action.type === 'postback'));
   const inline = reply.message.contents.body.contents.find(node => node.action?.type === 'uri').action.uri;
   assert(store.stockReport(new URL(inline).hash.slice(1), Date.now() + 31000));
@@ -51,9 +51,9 @@ test('the fixed menu respects report permissions, expires at 30 seconds and leav
 
 test('the four Quick Reply labels stay consistent across order and timeline cards while inline history navigation remains signed', async t => {
   const { store, ask } = setup(t), reply = await ask('order SO001');
-  assert.deepEqual(actions(reply).map(action => action.label), ['Order', 'Stock', 'Report', 'Help']);
+  assert.deepEqual(actions(reply).map(action => action.label), ['📦 Order', '📊 Stock', '🚚 Report', '💡 Help']);
   const history = await ask('order SO001 timeline');
-  assert.deepEqual(actions(history).map(action => action.label), ['Order', 'Stock', 'Report', 'Help']);
+  assert.deepEqual(actions(history).map(action => action.label), ['📦 Order', '📊 Stock', '🚚 Report', '💡 Help']);
   const many = await ask('order SO001 timeline', { orderTimeline: async () => ({ outcome: 'found', order: { orderNo: 'SO001', status: 'กำลังแพ็คสินค้า' }, events: Array.from({ length: 12 }, () => ({ status: 'กำลังแพ็คสินค้า', timestamp: null })) }) });
   const older = many.message.contents.footer.contents.flatMap(node => node.contents || []).find(node => node.action?.label === 'ดูประวัติก่อนหน้า').action;
   assert.equal(choiceByKey(store.botAction(older.data, groupId)).page, 1);
@@ -72,7 +72,7 @@ test('unknown or disabled groups and in-flight remapping never receive usable Qu
 
 test('a native Quick Reply reaches the signed webhook without a mention, while forged/copied/queued revoked buttons do not execute', async t => {
   const { store, map, ask } = setup(t), sent = [];
-  const button = actions(await ask('help')).find(action => action.label === 'Stock');
+  const button = actions(await ask('help')).find(action => action.label === '📊 Stock');
   const { app, worker } = await createApp({ config, store, shipx: new ShipXClient({ demo: true }), line: { reply: async (_token, _text, message) => sent.push(message) } });
   const server = app.listen(0, '127.0.0.1'); await new Promise(resolve => server.once('listening', resolve));
   t.after(async () => { await worker.stop(); await new Promise(resolve => server.close(resolve)); });
@@ -106,7 +106,7 @@ test('only a genuine mention or calling Shiny by name admits a message, and expi
   const message = (id, text) => ({ webhookEventId: id, timestamp: Date.now(), replyToken: id, type: 'message', source: { type: 'group', groupId }, message: { type: 'text', text } });
   await post([message('no-name', 'help')]); assert.equal(sent.length, 0);
   await post([message('named', 'Shiny help')]); assert.equal(sent.length, 1); assert(sent[0].quickReply);
-  const data = sent[0].quickReply.items.find(item => item.action.label === 'Stock').action.data;
+  const data = sent[0].quickReply.items.find(item => item.action.label === '📊 Stock').action.data;
   const hash = createHash('sha256').update(data.slice(6)).digest('hex');
   store.db.prepare('UPDATE bot_actions SET expires_at=? WHERE token_hash=?').run(Date.now() - 1, hash);
   await post([{ webhookEventId: 'expired', timestamp: Date.now(), replyToken: 'expired', type: 'postback', source: { type: 'group', groupId }, postback: { data } }]);
@@ -145,15 +145,15 @@ test('Order, Stock, Report and Help dispatch to today, current stock, daily ship
   const { store, ask } = setup(t), demo = new ShipXClient({ demo: true }), calls = [];
   const menu = actions(await ask(''));
   const shipx = {
-    orderOverview: async (id, days, now, offset) => { calls.push(['Order', id, days, offset]); return demo.orderOverview(id, days, now, offset); },
-    stockOverview: async id => { calls.push(['Stock', id]); return demo.stockOverview(id); },
-    dailyShippedOrders: async (id, now, signal, offset) => { calls.push(['Report', id, offset]); return demo.dailyShippedOrders(id, now, signal, offset); },
+    orderOverview: async (id, days, now, offset) => { calls.push(['📦 Order', id, days, offset]); return demo.orderOverview(id, days, now, offset); },
+    stockOverview: async id => { calls.push(['📊 Stock', id]); return demo.stockOverview(id); },
+    dailyShippedOrders: async (id, now, signal, offset) => { calls.push(['🚚 Report', id, offset]); return demo.dailyShippedOrders(id, now, signal, offset); },
   };
   for (const action of menu) {
     const selection = choiceByKey(store.botAction(action.data, groupId));
     const reply = await answerCommand({ store, groupId, text: selection.command, shipx });
     assert.equal(reply.message.quickReply, undefined);
-    if (action.label === 'Help') assert.match(reply.text, /ตัวอย่างคำถาม/);
+    if (action.label === '💡 Help') assert.match(reply.text, /ตัวอย่างคำถาม/);
   }
-  assert.deepEqual(calls, [['Order', 101, 1, 0], ['Stock', 101], ['Report', 101, 0]]);
+  assert.deepEqual(calls, [['📦 Order', 101, 1, 0], ['📊 Stock', 101], ['🚚 Report', 101, 0]]);
 });

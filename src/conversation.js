@@ -7,11 +7,17 @@ const template = (value, fields) => value.replace(/\{(\w+)\}/g, (_, key) => fiel
 function conversationReply({ text, group, userId, store }) {
   if (typeof text !== 'string') return null;
   const clean = text.trim().replace(/[?!！？。]+$/u, '').trim();
+  const companyName = typeof group.company_name === 'string' ? group.company_name.replace(/[\x00-\x1f\x7f]/g, ' ').trim().slice(0, 150).toWellFormed() : '';
+  const companyScope = companyName ? `ดูแลข้อมูลของ ${companyName}` : 'ยังยืนยันชื่อบริษัทของกลุ่มนี้ไม่ได้ ให้แอดมินตรวจการผูกบริษัทก่อน';
   const capabilities = permittedCapabilities(group);
   const topics = { order_enabled: 'สถานะออเดอร์', stock_enabled: 'สต็อกพร้อมขาย', report_enabled: 'รายงานออเดอร์ การจัดส่ง และยอดขาย' };
   const capabilityText = capabilities.length ? `ช่วยเช็ก${capabilities.map(feature => topics[feature.permission]).join(' / ')}ของกลุ่มนี้ได้` :
     'กลุ่มนี้ยังไม่ได้เปิดสิทธิ์ดูข้อมูล ให้แอดมินช่วยตั้งค่าก่อนได้เลย';
-  const introduction = `ชื่อ ${persona.name} ค่ะ 💛 เป็นผู้ช่วยที่ทำงานร่วมกับ ShipX\n${capabilityText}จ้าาา`;
+  const introduction = `ชื่อ ${persona.name} ค่ะ 💛 เป็นผู้ช่วยที่ทำงานร่วมกับ ShipX\n${companyScope}\n${capabilityText}จ้าาา`;
+  const companyQuestion = /^(?:ข้อมูล(?:นี้|ที่(?:คุณ|บอท)?ตอบ|ในกลุ่มนี้)?(?:เป็น)?(?:ข้อมูล)?(?:ของ)?(?:บริษัท(?:อะไร|ไหน)|ใคร)|กลุ่มนี้(?:ผูกกับ|เชื่อมกับ|เป็นของ|ของ|ดูข้อมูลของ)บริษัท(?:อะไร|ไหน)|(?:ตอนนี้)?(?:ตอบ|ดูแล|แสดง|ใช้)ข้อมูล(?:ของ|ให้)?บริษัท(?:อะไร|ไหน)|(?:ชื่อ)?บริษัท(?:อะไร|ไหน))(?:ครับ|ค่ะ|คะ|คับ|หน่อย|ให้หน่อย|เหรอ|หรอ|นะ|จ้า)*$/u;
+  if (companyQuestion.test(clean.replace(/\s+/gu, '')) || /^(?:(?:which|what) company(?:'s data)?(?: is (?:this|this data|this group)(?: for)?)?|whose data is this)(?: please)?$/i.test(clean)) {
+    return companyName ? `ข้อมูลที่ Shiny ตอบในกลุ่มนี้เป็นของ ${companyName} ตามที่แอดมินผูกไว้จ้าาา` : `${companyScope}จ้าาา`;
+  }
   if (clean === 'วิธีเช็กออเดอร์' && group.order_enabled) {
     return `เลือก @${persona.name} แล้วพิมพ์ “สถานะออเดอร์ ตามด้วยเลขออเดอร์” หรือ “ไทม์ไลน์ออเดอร์ ตามด้วยเลขออเดอร์” ได้เลยจ้าาา`;
   }

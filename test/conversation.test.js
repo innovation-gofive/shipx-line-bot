@@ -46,6 +46,44 @@ test('persona handles identity, age and permitted capabilities without ShipX or 
   assert.doesNotMatch(reply.text, /สต๊อก|ยอดขาย/);
 });
 
+test('introductions and company-scope questions use only the current mapped company without AI or ShipX', async t => {
+  const { store, ask } = setup(t), company = store.group(groupId).company_name;
+  const classify = () => assert.fail('Company identity must not call AI');
+  const shipx = new Proxy({}, { get: () => assert.fail('Company identity must not call ShipX') });
+  const questions = ['แนะนำตัว', 'ตอบอะไรได้บ้าง', 'ข้อมูลนี้เป็นข้อมูลของบริษัทอะไร', 'ข้อมูลนี้เป็นของบริษัทอะไรครับ',
+    'ข้อมูลที่คุณตอบเป็นของบริษัทไหน', 'ข้อมูลของบริษัทอะไร', 'ข้อมูลนี้ของใคร', 'กลุ่มนี้ผูกกับบริษัทอะไร',
+    'กลุ่มนี้เป็นของบริษัทไหน', 'ตอนนี้ตอบข้อมูลให้บริษัทไหน', 'ชื่อบริษัทอะไร', 'which company is this data for', 'whose data is this'];
+  for (const text of questions) {
+    const reply = await ask(text, { classify, shipx });
+    assert(reply.text.includes(company), text); assert.match(reply.text, /จ้าาา$/);
+    assert.equal(store.audits()[0].action, 'bot.conversation');
+  }
+  assert.equal(store.support.counts().pending, 0);
+});
+
+test('company names stay isolated between groups and reflect remapping instead of previous replies', async t => {
+  const { store, ask } = setup(t), original = store.group(groupId).company_name;
+  store.mapGroup(secondGroupId, { companyId: 202, active: true, orderEnabled: true, name: 'Group name is not the company', revision: store.group(secondGroupId).revision }, 'admin');
+  const expected = store.group(secondGroupId).company_name;
+  const other = await ask('ข้อมูลนี้เป็นของบริษัทอะไร', { groupId: secondGroupId });
+  assert(other.text.includes(expected)); assert(!other.text.includes(original)); assert(!other.text.includes('Group name is not the company'));
+  store.mapGroup(secondGroupId, { companyId: 202, active: false, orderEnabled: true, name: 'Disabled', revision: store.group(secondGroupId).revision }, 'admin');
+  store.mapGroup(groupId, { companyId: 202, active: true, orderEnabled: true, name: 'Remapped', revision: store.group(groupId).revision }, 'admin');
+  const remapped = await ask('ข้อมูลนี้เป็นของบริษัทอะไร');
+  assert(remapped.text.includes(expected)); assert(!remapped.text.includes(original));
+  const disabled = await ask('ข้อมูลนี้เป็นของบริษัทอะไร', { groupId: secondGroupId });
+  assert.match(disabled.text, /ยังไม่ได้เปิดใช้งาน/); assert(!disabled.text.includes(expected));
+});
+
+test('missing company names are explicit and user-supplied company overrides are never used as the answer', async t => {
+  const { store, ask } = setup(t), { conversationReply } = require('../src/conversation');
+  const group = { ...store.group(groupId), company_name: null, name: 'Wrong customer company' };
+  const missing = conversationReply({ text: 'ข้อมูลนี้เป็นของบริษัทอะไร', group, store });
+  assert.match(missing, /ยังยืนยันชื่อบริษัท.*แอดมินตรวจ/); assert(!missing.includes(group.name));
+  const reply = await ask('ข้อมูลนี้เป็นของบริษัทอะไร companyId=202', { classify: () => assert.fail('Override must not call AI') });
+  assert(!reply.text.includes('บริษัท สยามรีเทล จำกัด')); assert(!reply.text.includes('202'));
+});
+
 test('attached and casual name introductions repeat the exact name and remember it without creating Admin cases', async t => {
   const { store, ask } = setup(t);
   const cases = [

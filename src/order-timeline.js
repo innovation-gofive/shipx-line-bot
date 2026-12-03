@@ -15,13 +15,15 @@ function timelineTimestamp(value) {
 
 // The documented V1 contract has pageNumber/pageSize but no pagination metadata.
 // Fetch until a short page; repeated IDs and a bounded scan fail closed instead of returning a partial history.
-async function fetchOrderTimeline(client, orderId, signal) {
+async function fetchOrderEvents(client, orderId, signal, range) {
   const endpoint = ORDER_TIMELINE_ENDPOINT.replace('{orderId}', String(orderId));
   const error = reason => serviceError('ShipX', endpoint, reason);
   const seen = new Set(), events = [];
   let lastTimestamp = -Infinity;
   for (let pageNumber = 1; pageNumber <= 50; pageNumber++) {
-    const json = await client.get(endpoint, { pageNumber, pageSize: 100, sortDirection: 'asc' }, signal);
+    signal?.throwIfAborted();
+    const json = await client.get(endpoint, { pageNumber, pageSize: 100, sortDirection: 'asc',
+      ...(range ? { startDate: range.from, endDate: range.to } : {}) }, signal);
     if (json.data?.orderId !== orderId || !Array.isArray(json.data.timeline) || json.data.timeline.length > 100) throw error('order_history_not_verified');
     for (const item of json.data.timeline) {
       if (!Number.isSafeInteger(item?.eventId) || item.eventId < 1 || seen.has(item.eventId) || !Number.isSafeInteger(item.statusCode)) throw error('order_history_event_not_verified');
@@ -34,11 +36,15 @@ async function fetchOrderTimeline(client, orderId, signal) {
       }
       // Preserve real status changes, without exposing employee names, emails, reasons or raw payloads.
       if (item.eventType === 'PACKED_STATUS_PRESERVED' || (item.previousStatusCode === item.statusCode && item.eventType !== 'ORDER_CREATED')) continue;
-      events.push({ status: orderStatus(item.statusCode).label, timestamp });
+      events.push({ statusCode: item.statusCode, previousStatusCode: item.previousStatusCode, eventType: item.eventType, timestamp });
     }
     if (json.data.timeline.length < 100) return events;
   }
   throw error('order_history_scan_limit');
 }
 
-module.exports = { fetchOrderTimeline, timelineTimestamp, ORDER_TIMELINE_ENDPOINT, TIMELINE_PAGE_SIZE, TIMELINE_MAX_PAGES };
+async function fetchOrderTimeline(client, orderId, signal) {
+  return (await fetchOrderEvents(client, orderId, signal)).map(({ statusCode, timestamp }) => ({ status: orderStatus(statusCode).label, timestamp }));
+}
+
+module.exports = { fetchOrderTimeline, fetchOrderEvents, timelineTimestamp, ORDER_TIMELINE_ENDPOINT, TIMELINE_PAGE_SIZE, TIMELINE_MAX_PAGES };

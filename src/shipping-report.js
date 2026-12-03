@@ -12,7 +12,7 @@ function shippingOrderSections(orders) {
 }
 
 function renderShippingReport({ companyName, day, time, orders }) {
-  if (orders.kind === 'shipped') return renderShippedReport({ companyName, day, time, orders: orders.items });
+  if (orders.kind === 'shipped') return renderShippedReport({ companyName, day, time, orders: orders.items, basis: orders.basis });
   const issuesOnly = orders.kind === 'issues';
   if (issuesOnly) orders = orders.items;
   const sections = shippingOrderSections(orders);
@@ -43,23 +43,26 @@ const shippingPlatforms = [
   ['lineShopping', 'LINE Shopping', 'line-shopping'], ['other', 'อื่น ๆ', null],
 ];
 const expressPlatform = order => shippingPlatforms.some(([key]) => key === order.platform) ? order.platform : 'other';
-function renderShippedReport({ companyName, day, time, orders }) {
+const transitionClock = new Intl.DateTimeFormat('th-TH', { timeZone: 'Asia/Bangkok', day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23', calendar: 'gregory' });
+function renderShippedReport({ companyName, day, time, orders, basis }) {
+  const transitions = basis === 'status_transition';
   const channels = Object.entries(channelNames).flatMap(([key, name]) => key === 'express' ?
     shippingPlatforms.map(([platform, label]) => ({ name: `${label} (Express)`, rows: orders.filter(order => order.channel === 'express' && expressPlatform(order) === platform) })) :
     [{ name, rows: orders.filter(order => order.channel === key) }]).filter(group => group.rows.length);
   return `<header class="report-header"><h1>ออเดอร์ที่จัดส่งแล้ว</h1>
     <p class="company">${escape(companyName)}</p>
-    <p class="report-time">วันที่จัดส่ง ${escape(day.split('-').reverse().join('/'))} · ถึง ${escape(time)} น. (เวลาไทย)</p>
+    <p class="report-time">${transitions ? 'วันที่เปลี่ยนเป็นกำลังขนส่ง' : 'วันที่จัดส่ง'} ${escape(day.split('-').reverse().join('/'))} · ถึง ${escape(time)} น. (เวลาไทย)</p>
+    ${transitions ? '<p class="report-time">วัน–เวลาขนส่งเข้ารับอ้างอิงเวลาใน Timeline ที่ ShipX บันทึกเปลี่ยนเป็น “กำลังขนส่ง”</p>' : ''}
     <p class="report-total"><strong>${number.format(orders.length)}</strong> ออเดอร์</p></header>
     ${channels.map(group => `<section class="order-group"><h2>${group.name}<span>${number.format(group.rows.length)} ออเดอร์</span></h2>
-      <table aria-label="ออเดอร์ที่จัดส่งแล้ว ${group.name}"><thead><tr><th scope="col">เลขออเดอร์</th><th scope="col">ประเภท</th></tr></thead>
-      <tbody>${group.rows.map(order => `<tr><td>${escape(order.orderNo)}</td><td>${escape(order.type)}</td></tr>`).join('')}</tbody></table></section>`).join('')}`;
+      <div class="order-table"><table class="shipped-orders" aria-label="ออเดอร์ที่จัดส่งแล้ว ${group.name}"><thead><tr><th scope="col">เลขออเดอร์</th><th scope="col">ประเภท</th>${transitions ? '<th scope="col">วัน–เวลาขนส่งเข้ารับ (เวลาไทย)</th>' : ''}</tr></thead>
+      <tbody>${group.rows.map(order => `<tr><td>${escape(order.orderNo)}</td><td>${escape(order.type)}</td>${transitions ? `<td>${order.shippedAt && Number.isFinite(Date.parse(order.shippedAt)) ? `<time datetime="${escape(order.shippedAt)}">${escape(transitionClock.format(new Date(order.shippedAt)))}</time>` : '—'}</td>` : ''}</tr>`).join('')}</tbody></table></div></section>`).join('')}`;
 }
 
 function shippedReportLink(store, group, report, time, origin, now = Date.now(), source = 'notification') {
   if (!report.total || !origin || !Array.isArray(report.orders) || report.orders.length !== report.total) return undefined;
   const link = new URL('/shipping-orders', origin);
-  link.hash = store.saveShippingReport(group, report.date, time, { kind: 'shipped', source, items: report.orders }, now);
+  link.hash = store.saveShippingReport(group, report.date, time, { kind: 'shipped', source, basis: report.basis, items: report.orders }, now);
   return link.href;
 }
 

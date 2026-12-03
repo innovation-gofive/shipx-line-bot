@@ -1,7 +1,7 @@
 const test=require('node:test');
 const assert=require('node:assert/strict');
 const {Store}=require('../src/store');
-const {ShipXClient,COMPANY_ENDPOINT,SHIPPING_ENDPOINT,SHIPPING_HISTORY_ENDPOINT,reportDates}=require('../src/shipx');
+const {ShipXClient,COMPANY_ENDPOINT,SHIPPING_ENDPOINT,reportDates}=require('../src/shipx');
 const {answerCommand}=require('../src/bot');
 const {parseCommand,interpret}=require('../src/intent');
 const {createApp}=require('../src/app');
@@ -55,27 +55,30 @@ test('scheduled notifications do not label inaccessible orders as no issues or s
   assert.equal(sent,0);assert.equal(f.store.db.prepare('SELECT state FROM notifications').get().state,'failed');
   assert(!f.store.audits().some(row=>row.action==='notification.shipping'&&row.outcome==='no_issues'));
 });
-test('yesterday shipping questions select actual outbound scans and retain the locally bound day',async()=>{
+test('yesterday shipping questions select the timeline shipping report and retain the locally bound day',async()=>{
   const question='ขอรายงานการจัดส่ง ที่ส่งไปเมื่อวานหน่อย';
   assert.deepEqual(parseCommand(question),{type:'daily_shipped',days:1,offset:1});
   assert.deepEqual(await interpret(question,async()=> 'overview'),{type:'daily_shipped',days:1,offset:1});
   assert.deepEqual(parseCommand('รายงานการจัดส่งเมื่อวานซืน'),{type:'daily_shipped',days:1,offset:2});
   assert.equal(parseCommand('ออเดอร์กำหนดส่งวันนี้ที่ยังแพ็คไม่เสร็จ').type,'shipping_issues');
 });
-test('daily shipping history filters a wider response to the requested Bangkok day and yesterday end-of-day',async()=>{
+test('daily shipping timelines filter a wider response to the requested Bangkok day and yesterday end-of-day',async()=>{
   const calls=[],now=new Date('2026-11-27T15:30:00+07:00');
-  const make=(id,date)=>({summaryPlatformBatchId:id,companyId,dateCreated:date,successCount:1,platform:'Shopee',items:[{orderId:id,previousStatus:2003,newStatus:2004,isCancelled:false}]});
-  const client=new ShipXClient({...config,shipxApiKey:'test-key'},async url=>{
+  const client=new ShipXClient({...config,shipxApiKey:'test-key'},async (url,options)=>{
     calls.push(url.pathname);
-    if(url.pathname===SHIPPING_HISTORY_ENDPOINT){assert.equal(url.searchParams.get('fromDate'),'2026-11-26T00:00:00+07:00');assert.equal(url.searchParams.get('toDate'),'2026-11-26T16:59:59.999Z');
-      return Response.json({data:{batches:[make(1,'2026-11-26T09:00:00+07:00'),make(2,'2026-11-25T22:00:00+07:00'),make(3,'2026-11-27T09:00:00+07:00')]}});}
-    assert.equal(url.pathname,'/api/v2/Order/1/detail');return Response.json({data:{orderId:1,companyId,orderType:0,expressDelivery:false}});
+    if(url.pathname===SHIPPING_ENDPOINT){assert.deepEqual(JSON.parse(options.body),{companyIds:[companyId],pageNumber:1,pageSize:100,sortBy:'orderId',sortOrder:'asc'});
+      return Response.json({data:{data:[{orderId:1,companyId,shippingPlatform:'Shopee',orderType:0,expressDelivery:false}],hasMore:false}});}
+    assert.equal(url.pathname,'/api/v1/Order/1/status-history');assert.equal(url.searchParams.get('startDate'),'2026-11-26T00:00:00+07:00');assert.equal(url.searchParams.get('endDate'),'2026-11-26T16:59:59.999Z');
+    return Response.json({data:{orderId:1,timeline:['2026-11-25T22:00:00+07:00','2026-11-26T09:00:00+07:00','2026-11-27T09:00:00+07:00'].map((timestamp,index)=>({eventId:index+1,statusCode:2005,previousStatusCode:2004,eventType:'STATUS_CHANGED',timestamp}))}});
   });
   const report=await client.dailyShippedOrders(companyId,now,undefined,1);assert.equal(report.date,'2026-11-26');assert.equal(report.total,1);assert.equal(report.shopee,1);assert.equal(calls.length,2);
 });
-test('out-of-range history from another company remains rejected before its date is ignored',async()=>{
-  const client=new ShipXClient({...config,shipxApiKey:'test-key'},async()=>Response.json({data:{batches:[{summaryPlatformBatchId:1,companyId:202,dateCreated:'2026-11-25T10:00:00+07:00',items:[]}]}}));
-  await assert.rejects(client.dailyShippedOrders(companyId,new Date('2026-11-27T15:00:00+07:00')),{reason:'shipping_batch_not_verified'});
+test('another company order remains rejected before any timeline can be requested',async()=>{
+  const client=new ShipXClient({...config,shipxApiKey:'test-key'},async url=>{
+    assert.equal(url.pathname,SHIPPING_ENDPOINT);
+    return Response.json({data:{data:[{orderId:1,companyId:202}],hasMore:false}});
+  });
+  await assert.rejects(client.dailyShippedOrders(companyId,new Date('2026-11-27T15:00:00+07:00')),{reason:'order_company_not_verified'});
 });
 test('customer shipping replies use the past shipping date instead of changing to OrderDate overview',async t=>{
   const f=setup(t,[companyId]);let called=0;

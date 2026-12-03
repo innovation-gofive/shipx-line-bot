@@ -38,7 +38,8 @@ test('analytics copies only documented usage fields after product ownership veri
   assert.equal(report.items[0].stockDays, 3); assert.equal(report.items[0].avgDay, 5);
   assert.doesNotMatch(JSON.stringify(report), /incoming|PRIVATE|999/);
   const reply = stockOverviewReply(report, true, 'Company A');
-  assert.match(reply.text, /ประมาณ 3 วัน/); assert.match(reply.text, /พร้อมขาย: 12 หน่วย/); assert.match(reply.text, /แนะนำเติม: 40 หน่วย/);
+  assert.match(reply.text, /ประมาณ 3 วัน/); assert.match(reply.text, /พร้อมขาย: 12 หน่วย/);
+  assert.doesNotMatch(reply.text, /แนะนำเติม|ใช้เฉลี่ย/); assert.equal(report.items[0].qtyToOrder, 40);
   assert.doesNotMatch(reply.text, /12 \/ 20/);
 });
 
@@ -104,7 +105,9 @@ test('stock snapshots are discarded if permission changes during the upstream re
 
 test('scheduled stock alerts retain the exact full snapshot and retry link without requiring report rights', async t => {
   const store = setup(t); map(store, { stockAlertsEnabled: true, stockAlertsTime: '09:00' });
-  let now = new Date(), calls = 0; const report = await new ShipXClient({ demo: true }).stockOverview(101);
+  let now = new Date(), calls = 0;
+  const reorder = Array.from({ length: 9 }, (_, index) => ({ sku: 'ALERT-SKU-' + index, ready: index, reorderPoint: 20, avgDay: 5, qtyToOrder: 50 }));
+  const report = { totalSkus: 9, reorderSkus: 9, reorder, items: reorder, missingThresholdSkus: 0 };
   const hour = new Intl.DateTimeFormat('en-GB', { timeZone: 'Asia/Bangkok', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(now);
   map(store, { stockAlertsEnabled: true, stockAlertsTime: hour });
   const messages = [];
@@ -113,12 +116,17 @@ test('scheduled stock alerts retain the exact full snapshot and retry link witho
   assert.equal(calls, 1); assert.deepEqual(messages[0], messages[1]);
   assert.equal(messages[0].message.quickReply, undefined, 'scheduled stock alerts must not open Quick Reply');
   const link = messages[0].message.contents.body.contents.find(component => component.action?.type === 'uri');
+  assert.equal(new URL(link.action.uri).searchParams.get('filter'), 'reorder');
+  assert.equal(messages[0].message.contents.body.contents.filter(component => component.contents?.[0]?.text?.startsWith('ALERT-SKU-')).length, 3);
+  assert(!JSON.stringify(messages[0].message).includes('ALERT-SKU-8'));
   assert.equal(store.stockReport(new URL(link.action.uri).hash.slice(1), now.getTime()).items.length, report.items.length);
   assert.equal(store.db.prepare('SELECT COUNT(*) AS count FROM stock_reports').get().count, 1);
 });
 
-test('eight replenishment suggestions with long SKU names remain within LINE Flex payload size', () => {
+test('large replenishment reports show only three items and remain within LINE Flex payload size', () => {
   const reorder = Array.from({ length: 8 }, (_, i) => ({ sku: 'SKU-' + i + 'X'.repeat(100), name: 'ชื่อสินค้า'.repeat(15), ready: 10, reorderPoint: 20, avgDay: 5, stockDays: 2, qtyToOrder: 50 }));
   const reply = stockOverviewReply({ totalSkus: 8, reorderSkus: 8, reorder, missingThresholdSkus: 0 }, true, 'Company');
+  assert.equal(reply.view.sections.length, 3); assert.match(reply.text, /แสดงตัวอย่าง 3 จาก 8 SKU/);
+  assert(!reply.text.includes('SKU-3')); assert.match(reply.text, /อีก 5 รายการดูในลิงก์/);
   assert(Buffer.byteLength(JSON.stringify(reply.message.contents)) < 30000);
 });

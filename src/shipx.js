@@ -5,7 +5,7 @@ const { shipxAuth } = require('./shipx-auth');
 const { orderPage } = require('./order-page');
 const { stockOverview, stockMetrics } = require('./stock-report');
 const { ensureCompanyAccess, accessStatus, verifyMappedAccess } = require('./shipx-access');
-const { fetchOrderTimeline, ORDER_TIMELINE_ENDPOINT } = require('./order-timeline');
+const { fetchOrderTimeline, fetchOrderEvents, ORDER_TIMELINE_ENDPOINT } = require('./order-timeline');
 const SEARCH_ENDPOINT = '/api/v2/Order/search';
 const COMPANY_ENDPOINT = '/api/v1/Company/GetListCompany';
 const VARIANT_ENDPOINT = '/api/v2/Product/variant';
@@ -14,7 +14,6 @@ const BARCODE_ENDPOINT = '/api/v2/Inventory/search-barcode';
 const DAILY_ENDPOINT = '/api/v2/Report/daily';
 const SALES_ENDPOINT = '/api/v2/Report/order/summary';
 const SHIPPING_ENDPOINT = '/api/v3/Order/list/order-platform';
-const SHIPPING_HISTORY_ENDPOINT = '/api/v2/Order/summaryPlatform/history';
 const SHIPPED_STATUSES = [2005, 4001, 4002];
 const UNPACKED_STATUSES = [1001, 1003, 2001, 2002, 3003, 3004];
 const CLOSED_SHIPPING_STATUSES = [3001, 5001, 5002, ...SHIPPED_STATUSES];
@@ -74,7 +73,7 @@ function shippingChannel(value) {
 }
 async function mapShippingHistory(items, get) {
   const results = [];
-  // The API exposes order details by ID. Bound concurrent lookups against ShipX.
+  // Bound concurrent per-order timeline lookups against ShipX.
   for (let index = 0; index < items.length; index += 8) {
     results.push(...await Promise.all(items.slice(index, index + 8).map(get)));
   }
@@ -396,81 +395,80 @@ class ShipXClient {
     await ensureCompanyAccess(this,companyId,cancel);
     const [date] = reportDates(1, now, offset);
     if(offset)now=new Date(date+'T23:59:59.999+07:00');
-    const summary = { date, shopee: 0, lazada: 0, tiktok: 0, lineShopping: 0, express: 0, b2b: 0, b2bExpress: 0, other: 0, unknownType: 0, total: 0, orders: [] };
+    const summary = { date, basis: 'status_transition', shopee: 0, lazada: 0, tiktok: 0, lineShopping: 0, express: 0, b2b: 0, b2bExpress: 0, other: 0, unknownType: 0, total: 0, orders: [] };
     if (this.config.demo) {
       if (companyId !== 101) return summary;
       const channels = [...Array(120).fill('shopee'), ...Array(13).fill('lazada'), ...Array(215).fill('tiktok'), ...Array(3).fill('b2b'), 'b2bExpress'];
       return { ...summary, shopee: 120, lazada: 13, tiktok: 215, b2b: 4, b2bExpress: 1, total: channels.length,
-        orders: channels.map((channel, index) => ({ orderNo: `DEMO-${index + 1}`, channel, type: channel.startsWith('b2b') ? 'B2B' : 'B2C' })) };
+        orders: channels.map((channel, index) => ({ orderNo: `DEMO-${index + 1}`, channel, type: channel.startsWith('b2b') ? 'B2B' : 'B2C', shippedAt: now.toISOString() })) };
     }
 
-    const deadline = AbortSignal.timeout(90000);
-    const signal = cancel ? AbortSignal.any([cancel, deadline]) : deadline;
-    const get = (endpoint, params) => {
-      signal.throwIfAborted();
-      return this.get(endpoint, params, AbortSignal.any([signal, AbortSignal.timeout(10000)]));
-    };
+    const deadline = AbortSignal.timeout(90000), stop = new AbortController();
+    const signal = AbortSignal.any([deadline, stop.signal, ...(cancel ? [cancel] : [])]);
     const fromDate = date + 'T00:00:00+07:00';
-    const from = Date.parse(fromDate);
-    const { data } = await get(SHIPPING_HISTORY_ENDPOINT, { companyId, fromDate, toDate: now.toISOString() });
-    const invalid=reason=>serviceError('ShipX',SHIPPING_HISTORY_ENDPOINT,reason);
-    if (!data || (data.batches !== null && !Array.isArray(data.batches))) throw invalid('shipping_history_not_verified');
-    const ids = new Set();
-    const batches = [];
-    for (const batch of data.batches || []) {
-      const batchId = batch?.summaryPlatformBatchId;
-      const timestamp = scanTimestamp(batch?.dateCreated);
-      if (batch?.companyId !== companyId || !isCompanyId(batchId) || ids.has(batchId) ||
-          !Number.isFinite(timestamp)) {
-        throw invalid('shipping_batch_not_verified');
-      }
-      ids.add(batchId);
-      // History can return a wider date range. Verify ownership first, then apply
-      // the requested Bangkok date and cutoff locally without counting other days.
-      if (timestamp >= from && bangkokDay.format(timestamp) === date && timestamp <= now.getTime()) batches.push(batch);
-    }
-
-    const details = await mapShippingHistory(batches, async batch => {
-      if (Array.isArray(batch.items) && batch.items.length >= (batch.successCount ?? 1)) return batch;
-      const { data: detail } = await get(`${SHIPPING_HISTORY_ENDPOINT}/${batch.summaryPlatformBatchId}`);
-      if (detail?.companyId !== companyId || detail.summaryPlatformBatchId !== batch.summaryPlatformBatchId ||
-          scanTimestamp(detail.dateCreated) !== scanTimestamp(batch.dateCreated) || !Array.isArray(detail.items)) {
-        throw invalid('shipping_batch_detail_not_verified');
-      }
-      return detail;
-    });
-
-    const shipped = new Map();
-    for (const batch of details) {
-      if (batch.successCount > batch.items.length) throw invalid('shipping_batch_incomplete');
-      for (const item of batch.items) {
-        if (!item || typeof item.isCancelled !== 'boolean' || !Number.isSafeInteger(item.previousStatus) || !Number.isSafeInteger(item.newStatus)) {
-          throw invalid('shipping_scan_not_verified');
+    const from = Date.parse(fromDate), to = now.getTime();
+    try {
+      // An older order can enter transit today, and an order shipped today may already
+      // be delivered/returned. Neither order dates nor current status can restrict this scan.
+      const orders = await this.ordersForShippingHistory(companyId, signal);
+      const results = await mapShippingHistory(orders, async order => {
+        signal.throwIfAborted();
+        const events = await fetchOrderEvents(this, order.orderId, signal, { from: fromDate, to: now.toISOString() });
+        let shippedAt = null;
+        for (const event of events) {
+          if (event.statusCode !== 2005 || event.eventType === 'ORDER_CREATED') continue;
+          const invalid = reason => serviceError('ShipX', ORDER_TIMELINE_ENDPOINT.replace('{orderId}', String(order.orderId)), reason);
+          if (!Number.isSafeInteger(event.previousStatusCode)) throw invalid('shipping_transition_not_verified');
+          // A timestamp without an offset cannot prove which Bangkok day it belongs to.
+          if (!event.timestamp || !/(?:Z|[+-]\d{2}:\d{2})$/i.test(event.timestamp)) throw invalid('shipping_transition_time_not_verified');
+          const instant = Date.parse(event.timestamp);
+          if (instant >= from && instant <= to && (shippedAt === null || instant < Date.parse(shippedAt))) shippedAt = event.timestamp;
         }
-        // V3 summaryPlatform flips the order from Packed to ReadyToShip only after all boxes are scanned.
-        if (item.isCancelled || item.previousStatus !== 2003 || item.newStatus !== 2004) continue;
-        if (!isCompanyId(item.orderId)) throw invalid('shipping_scan_order_not_verified');
-        const channel = shippingChannel(item.platform || batch.platform);
-        if (!shipped.has(item.orderId) || shipped.get(item.orderId) === 'other') shipped.set(item.orderId, channel);
-        else if (channel !== 'other' && shipped.get(item.orderId) !== channel) throw invalid('shipping_channel_conflict');
-      }
+        if (!shippedAt) return null;
+        const platform = shippingChannel(order.shippingPlatform);
+        const channel = order.orderType === 1 ? (order.expressDelivery ? 'b2bExpress' : 'b2b') :
+          order.orderType !== 0 ? 'unknownType' : order.expressDelivery ? 'express' : platform;
+        return { orderNo: orderDisplayNo(order), channel, ...(channel === 'express' ? { platform } : {}), type: order.orderType === 1 ? 'B2B' : order.orderType === 0 ? 'B2C' : 'ยังไม่ระบุประเภท', shippedAt };
+      });
+      summary.orders = results.filter(Boolean);
+    } catch (error) {
+      stop.abort();
+      throw error;
     }
-
-    summary.orders = await mapShippingHistory([...shipped], async ([id, scanChannel]) => {
-      const { data: order } = await get(`/api/v2/Order/${id}/detail`);
-      if (order?.companyId !== companyId || order.orderId !== id || (order.expressDelivery != null && typeof order.expressDelivery !== 'boolean')) {
-        throw invalid('shipping_order_access_not_verified');
-      }
-      const platform = scanChannel === 'other' ? shippingChannel(order.shippingPlatform) : scanChannel;
-      const channel = order.orderType === 1 ? (order.expressDelivery ? 'b2bExpress' : 'b2b') :
-        order.orderType !== 0 ? 'unknownType' : order.expressDelivery ? 'express' :
-          platform;
-      return { orderNo: orderDisplayNo(order), channel, ...(channel === 'express' ? { platform } : {}), type: order.orderType === 1 ? 'B2B' : order.orderType === 0 ? 'B2C' : 'ยังไม่ระบุประเภท' };
-    });
     for (const { channel } of summary.orders) summary[channel]++;
     summary.b2b += summary.b2bExpress;
     summary.total = summary.orders.length;
     return summary;
+  }
+  async ordersForShippingHistory(companyId, signal) {
+    const ids = new Set(), orders = [];
+    const error = reason => serviceError('ShipX', SHIPPING_ENDPOINT, reason);
+    let totalCount;
+    for (let page = 1; page <= 500; page++) {
+      signal.throwIfAborted();
+      const json = await this.request(SHIPPING_ENDPOINT, {}, signal, {
+        companyIds: [companyId], pageNumber: page, pageSize: 100, sortBy: 'orderId', sortOrder: 'asc',
+      });
+      const { rows, hasMore, totalCount: pageTotal } = orderPage(json, page, 100);
+      if (pageTotal != null) {
+        if (totalCount !== undefined && totalCount !== pageTotal) throw error('order_count_changed_during_pagination');
+        totalCount = pageTotal;
+      }
+      for (const order of rows) {
+        if (order?.companyId !== companyId) throw error('order_company_not_verified');
+        if (!isCompanyId(order.orderId) || ids.has(order.orderId)) throw error('order_identity_not_verified');
+        if (order.expressDelivery != null && typeof order.expressDelivery !== 'boolean') throw error('shipping_order_express_not_verified');
+        ids.add(order.orderId);
+        orders.push({ orderId: order.orderId, platformOrderId: orderDisplayNo(order),
+          shippingPlatform: safeText(order.shippingPlatform), orderType: order.orderType, expressDelivery: order.expressDelivery });
+      }
+      if (!hasMore) {
+        if (totalCount !== undefined && orders.length !== totalCount) throw error('incomplete_order_list');
+        return orders;
+      }
+      if (!rows.length) throw error('incomplete_order_list');
+    }
+    throw error('order_complete_scan_limit');
   }
 }
 function shippingSummary(date, orders) {
@@ -500,4 +498,4 @@ function shippingSummary(date, orders) {
   summary.packedPercent = summary.due ? Math.round(summary.packed * 1000 / summary.due) / 10 : null;
   return summary;
 }
-module.exports = { ShipXClient, SEARCH_ENDPOINT, COMPANY_ENDPOINT, VARIANT_ENDPOINT, STOCK_ENDPOINT, DAILY_ENDPOINT, SALES_ENDPOINT, SHIPPING_ENDPOINT, SHIPPING_HISTORY_ENDPOINT, ORDER_TIMELINE_ENDPOINT, isCompanyId, exactMatch, reportDates };
+module.exports = { ShipXClient, SEARCH_ENDPOINT, COMPANY_ENDPOINT, VARIANT_ENDPOINT, STOCK_ENDPOINT, DAILY_ENDPOINT, SALES_ENDPOINT, SHIPPING_ENDPOINT, ORDER_TIMELINE_ENDPOINT, isCompanyId, exactMatch, reportDates };

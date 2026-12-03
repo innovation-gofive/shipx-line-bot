@@ -1,7 +1,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { Store } = require('../src/store');
-const { ShipXClient, SHIPPING_ENDPOINT, SHIPPING_HISTORY_ENDPOINT } = require('../src/shipx');
+const { ShipXClient, SHIPPING_ENDPOINT } = require('../src/shipx');
 const { createNotifications } = require('../src/notifications');
 const { createApp } = require('../src/app');
 const { dailyShippedReply } = require('../src/replies');
@@ -9,68 +9,71 @@ const { dailyShippedReply } = require('../src/replies');
 const groupId = 'C' + '1'.repeat(32), secondGroupId = 'C' + '2'.repeat(32);
 const cutoff = new Date('2026-11-11T18:00:00+07:00');
 const config = { shipxBaseUrl: 'https://example.test', shipxApiKey: 'test-key', origin: 'https://bot.example.test', shippingDateIsDueDate: true };
-const batch = (id, items, overrides = {}) => ({
-  summaryPlatformBatchId: id, companyId: 101, dateCreated: '2026-11-10T17:30:00Z', platform: 'Shopee', items, ...overrides,
-});
-const scan = (orderId, overrides = {}) => ({ orderId, previousStatus: 2003, newStatus: 2004, isCancelled: false, ...overrides });
+const row = (orderId, overrides = {}) => ({ orderId, companyId: 101, orderType: 0, shippingPlatform: 'Shopee', expressDelivery: false,
+  orderDate: '2026-10-01T09:00:00+07:00', shippingDate: '2026-10-02T09:00:00+07:00', status: 2005, ...overrides });
+const event = (eventId, overrides = {}) => ({ eventId, statusCode: 2005, previousStatusCode: 2004,
+  timestamp: '2026-11-11T10:00:00+07:00', eventType: 'STATUS_CHANGED', ...overrides });
 const response = data => Response.json({ data });
 
-test('counts completed outbound orders once, separates Express and B2B, and uses the Bangkok cutoff', async () => {
-  const batches = [
-    batch(10, [scan(1, { newStatus: 2003, packageNewStatus: 'Shipped' }), scan(2), scan(3, { isCancelled: true }), scan(4, { platform: 'Lazada' })]),
-    batch(11, null),
-    batch(12, [scan(9)], { dateCreated: '2026-11-11T18:00:00.001+07:00' }),
-  ];
-  const fetched = [];
+test('counts in-transit timeline transitions once across order pages, regardless of due date or current status', async () => {
+  const rows = Array.from({ length: 12 }, (_, i) => row(i + 1, {
+    status: i === 0 ? 4002 : 2005, orderType: i === 1 ? 1 : i === 7 ? null : 0,
+    expressDelivery: [1, 6].includes(i), shippingPlatform: ({ 3: 'Lazada', 4: 'TikTok Shop', 5: 'Manual' })[i] || 'Shopee',
+    customerPhone: 'SECRET',
+  }));
+  const histories = {
+    1: [event(1, { timestamp: '2026-11-10T17:00:00Z' })],
+    2: [event(1, { timestamp: '2026-11-11T18:00:00+07:00' })],
+    3: [event(1, { statusCode: 2004, previousStatusCode: 2003 })],
+    5: [event(1), event(2, { timestamp: '2026-11-11T11:00:00+07:00' })],
+    9: [event(1, { timestamp: '2026-11-11T18:00:00.001+07:00' })],
+    10: [event(1, { timestamp: '2026-11-10T23:59:59.999+07:00' })],
+    11: [event(1, { previousStatusCode: 2005 })],
+    12: [event(1, { eventType: 'PACKED_STATUS_PRESERVED' })],
+  };
+  const fetched = []; let pages = 0;
   const client = new ShipXClient(config, async (url, options) => {
-    assert.equal(options.method, 'GET');
-    if (url.pathname === SHIPPING_HISTORY_ENDPOINT) {
-      assert.deepEqual(Object.fromEntries(url.searchParams), {
-        companyId: '101', fromDate: '2026-11-11T00:00:00+07:00', toDate: '2026-11-11T11:00:00.000Z',
-      });
-      return response({ batches });
+    if (url.pathname === SHIPPING_ENDPOINT) {
+      assert.equal(options.method, 'POST'); const filter = JSON.parse(options.body);
+      assert.deepEqual(filter, { companyIds: [101], pageNumber: ++pages, pageSize: 100, sortBy: 'orderId', sortOrder: 'asc' });
+      return response({ data: pages === 1 ? rows.slice(0, 4) : rows.slice(4), hasMore: pages === 1, totalCount: rows.length });
     }
-    if (url.pathname === `${SHIPPING_HISTORY_ENDPOINT}/11`) return response(batch(11, [
-      scan(2), scan(5, { platform: 'TikTok Shop' }), scan(6, { platform: 'Manual' }), scan(7), scan(8),
-    ]));
+    assert.equal(options.method, 'GET'); assert.match(url.pathname, /^\/api\/v1\/Order\/\d+\/status-history$/);
+    assert.deepEqual(Object.fromEntries(url.searchParams), { pageNumber: '1', pageSize: '100', sortDirection: 'asc',
+      startDate: '2026-11-11T00:00:00+07:00', endDate: cutoff.toISOString() });
     const orderId = Number(url.pathname.split('/').at(-2));
     fetched.push(orderId);
-    const orderType = orderId === 8 ? null : Number(orderId === 2);
-    return response({ orderId, companyId: 101, expressDelivery: [2, 7].includes(orderId), orderType, customerPhone: 'SECRET' });
+    return response({ orderId, timeline: (histories[orderId] || [event(1)]).map(item => ({ ...item, triggeredBy: 'SECRET', reason: 'SECRET' })) });
   });
   const report = await client.dailyShippedOrders(101, cutoff);
-  assert.deepEqual(fetched.sort(), [2, 4, 5, 6, 7, 8]);
+  assert.deepEqual(fetched.sort((a, b) => a - b), rows.map(item => item.orderId)); assert.equal(pages, 2);
   const { orders, ...totals } = report;
-  assert.deepEqual(totals, { date: '2026-11-11', shopee: 0, lazada: 1, tiktok: 1, lineShopping: 0, express: 1, b2b: 1, b2bExpress: 1, other: 1, unknownType: 1, total: 6 });
+  assert.deepEqual(totals, { date: '2026-11-11', basis: 'status_transition', shopee: 1, lazada: 1, tiktok: 1, lineShopping: 0, express: 1, b2b: 1, b2bExpress: 1, other: 1, unknownType: 1, total: 7 });
   assert.equal(orders.length, report.total);
-  assert.deepEqual(orders.find(order => order.orderNo === '2'), { orderNo: '2', channel: 'b2bExpress', type: 'B2B' });
+  assert.deepEqual(orders.find(order => order.orderNo === '2'), { orderNo: '2', channel: 'b2bExpress', type: 'B2B', shippedAt: '2026-11-11T18:00:00+07:00' });
+  assert.equal(orders.find(order => order.orderNo === '5').shippedAt, event(1).timestamp);
   assert.doesNotMatch(JSON.stringify(report), /SECRET/);
 });
 
-test('shipping summaries fail closed when ShipX cannot verify batch or order detail scope', async () => {
-  const cases = [
-    { list: batch(10, [], { companyId: 202 }) },
-    { list: batch(10, [], { dateCreated: 'invalid-date' }) },
-    { list: batch(10, null), detail: batch(10, [scan(1)], { companyId: 202 }) },
-    { list: batch(10, null), detail: batch(10, [scan(1)], { dateCreated: '2026-11-11T11:01:00Z' }) },
-    { list: batch(10, [scan(1)]), order: { orderId: 1, companyId: 202, expressDelivery: true } },
-    { list: batch(10, [scan(1)]), order: { orderId: 2, companyId: 101, expressDelivery: true } },
-    { list: batch(10, [scan(1)]), order: { orderId: 1, companyId: 101, expressDelivery: 'true' } },
-  ];
-  for (const { list, detail, order } of cases) {
+test('shipping summaries reject unverified ownership, duplicate IDs and incomplete lists before reading timelines', async () => {
+  for (const data of [
+    { data: [row(1, { companyId: 202 })], hasMore: false }, { data: [row(1, { companyId: undefined })], hasMore: false },
+    { data: [row(1), row(1)], hasMore: false }, { data: [row(-1)], hasMore: false },
+    { data: [row(1, { expressDelivery: 'true' })], hasMore: false },
+    { data: [row(1)], totalCount: 2, hasMore: false }, { data: [], hasMore: true }, { data: [] },
+  ]) {
     const client = new ShipXClient(config, async url => {
-      if (url.pathname === SHIPPING_HISTORY_ENDPOINT) return response({ batches: [list] });
-      return response(url.pathname.startsWith(SHIPPING_HISTORY_ENDPOINT) ? detail : order);
+      assert.equal(url.pathname, SHIPPING_ENDPOINT); return response(data);
     });
-    await assert.rejects(client.dailyShippedOrders(101, cutoff), /not verified/);
+    await assert.rejects(client.dailyShippedOrders(101, cutoff));
   }
 });
 
 test('LINE Shopping aliases are counted once and Express/B2B stay exclusive while using supplied platform artwork',async()=>{
   const client=new ShipXClient(config,async url=>{
-    if(url.pathname===SHIPPING_HISTORY_ENDPOINT)return response({batches:[batch(10,[scan(1,{platform:'LINE Shopping'}),scan(2,{platform:'LineMyShop'}),scan(3,{platform:'LINE Shopping'}),scan(4,{platform:'LINE Shopping'}),scan(5,{platform:'TikTok Shop'})]),batch(11,[scan(1,{platform:'MyShop'})])]});
+    if(url.pathname===SHIPPING_ENDPOINT)return response({data:[row(1,{shippingPlatform:'LINE Shopping'}),row(2,{shippingPlatform:'LineMyShop'}),row(3,{shippingPlatform:'LINE Shopping',expressDelivery:true}),row(4,{shippingPlatform:'LINE Shopping',orderType:1}),row(5,{shippingPlatform:'TikTok Shop'})],hasMore:false});
     const orderId=Number(url.pathname.split('/').at(-2));
-    return response({orderId,companyId:101,orderType:orderId===4?1:0,expressDelivery:orderId===3,platformOrderId:'SHOP-'+orderId});
+    return response({orderId,timeline:[event(1),event(2)]});
   });
   const report=await client.dailyShippedOrders(101,cutoff);
   assert.deepEqual([report.lineShopping,report.express,report.b2b,report.tiktok,report.total],[2,1,1,1,5]);

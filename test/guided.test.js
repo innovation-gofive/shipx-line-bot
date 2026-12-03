@@ -53,17 +53,19 @@ test('guided queries still enforce company permissions before reading stock', as
   assert.match(reply.text,/ไม่มีสิทธิ์/); assert.equal(calls,0);
 });
 
-test('Reorder follow-up pages are server-bound and expose the next SKUs instead of repeating the first page', async t => {
+test('Reorder cards show three items and link to every item instead of adding more chat pages', async t => {
   const store=setup(t);
-  const report={reorderSkus:10,missingThresholdSkus:0,reorder:Array.from({length:10},(_,i)=>({sku:'SKU-'+i,ready:i,reorderPoint:20}))};
-  const shipx={stockOverview:async()=>report};
+  const items=Array.from({length:10},(_,i)=>({sku:'SKU-'+i,ready:i,reorderPoint:20,avgDay:5,qtyToOrder:40}));
+  const report={totalSkus:10,reorderSkus:10,missingThresholdSkus:0,reorder:items,items};
+  const shipx={config,stockOverview:async()=>report};
   const first=await answerCommand({store,groupId,text:'สต็อกไหนใกล้หมดบ้าง',shipx});
   const button=first.message.contents.footer.contents.find(c=>c.action?.label==='ดู SKU ถัดไป');
-  const choice=choiceByKey(store.botAction(button.action.data,groupId));
-  assert.equal(choice.page,1);
-  const second=await answerCommand({store,groupId,text:choice.command,actionPage:choice.page,shipx});
-  assert.match(second.text,/SKU-8/);assert.match(second.text,/SKU-9/);assert(!second.text.includes('SKU-0'));
-  assert(!second.message.contents.footer.contents.some(c=>c.action?.label==='ดู SKU ถัดไป'));
+  assert.equal(button,undefined);assert.match(first.text,/แสดงตัวอย่าง 3 จาก 10 SKU/);
+  assert(first.text.includes('SKU-0')&&first.text.includes('SKU-2'));assert(!first.text.includes('SKU-3'));
+  const link=first.message.contents.body.contents.find(component=>component.action?.type==='uri').action.uri;
+  assert.equal(new URL(link).searchParams.get('filter'),'reorder');
+  const saved=store.stockReport(new URL(link).hash.slice(1));
+  assert.equal(saved.items.length,10);assert(saved.items.some(item=>item.sku==='SKU-9'&&item.qtyToOrder===40));
 });
 
 test('order pagination accepts count-based deployed contracts without guessing completeness from page length', async () => {

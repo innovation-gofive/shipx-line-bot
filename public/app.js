@@ -228,7 +228,7 @@ function editGroup(id) {
     <div class="field"><label for="stock-alerts-time">เวลาแจ้งเตือนสต็อก (เวลาไทย)</label><input id="stock-alerts-time" name="stockAlertsTime" type="time" value="${esc(savedStockTime)}" required></div></div>`;
   const summaryFields = supportsSummary ? `<label class="check-field">
       <input type="checkbox" name="shippingSummaryEnabled" ${group.shipping_summary_enabled ? 'checked' : ''}>
-      <span>ส่งสรุปงานที่จัดส่งรายวัน<small>ยอดสแกนส่งออกและเลขออเดอร์ที่ต้องติดตาม แยก B2C และ B2B</small></span>
+      <span>ส่งสรุปงานที่จัดส่งรายวัน<small>ยอดออเดอร์ที่เข้าสถานะกำลังขนส่งในวันนั้น และออเดอร์ที่ต้องติดตาม แยก B2C และ B2B</small></span>
     </label><div class="field">
       <label for="shipping-summary-time">เวลาตัดยอดและส่งสรุป (เวลาไทย)</label>
       <input id="shipping-summary-time" name="shippingSummaryTime" type="time" step="60" value="${esc(savedSummaryTime)}" required>

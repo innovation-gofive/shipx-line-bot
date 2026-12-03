@@ -1,9 +1,9 @@
 const { randomUUID } = require('node:crypto');
-const { shippingReply, addShippingIssuesLink, dailyShippedReply, shippingFollowUpReply, stockOverviewReply } = require('./replies');
+const { shippingReply, addShippingIssuesLink, addCompanyHeader, dailyShippedReply, shippingFollowUpReply, stockOverviewReply } = require('./replies');
 const { shippedReportLink, shippingIssuesLink } = require('./shipping-report');
 const { stockReportLink } = require('./stock-page');
-const { addChoices, addReorderPage } = require('./menus');
-const { reportDates, SHIPPING_ENDPOINT, SHIPPING_HISTORY_ENDPOINT } = require('./shipx');
+const { addChoices } = require('./menus');
+const { reportDates, SHIPPING_ENDPOINT, ORDER_TIMELINE_ENDPOINT } = require('./shipx');
 const { createPresenter } = require('./ai-response');
 const { failureReason } = require('./service-error');
 const { NOTIFICATION_TIME_ZONE } = require('./notification-time');
@@ -67,15 +67,14 @@ function createNotifications({ config, store, shipx, line, tokens = null, clock 
             finish(outcome); audit(outcome, '/api/v1/stock-analytics', report.missingThresholdSkus ? 'missing_reorder_point' : undefined); return;
           }
           const reply = stockOverviewReply(report, true, group.company_name || group.name, 0, stockReportLink(store, group, report, config.origin, clock().getTime()));
-          if (report.reorderSkus > 8) addReorderPage(reply, store, group, 1);
-          savePayload(addChoices(reply, store, group, ['stock'], true).message);
+          savePayload(addCompanyHeader(addChoices(reply, store, group, ['stock'], true), group.company_name).message);
         } else if (isSummary) {
           const [shipped, due] = await Promise.allSettled([
             shipx.dailyShippedOrders(job.company_id, cutoff, stopSignal.signal),
             config.shippingDateIsDueDate ? shipx.shippingFollowUp(job.company_id, cutoff, stopSignal.signal) : null,
           ]);
           if (!matches()) { finish('cancelled'); return; }
-          for (const [part, result, endpoint] of [['shipped', shipped, SHIPPING_HISTORY_ENDPOINT], ['due', due, SHIPPING_ENDPOINT]]) {
+          for (const [part, result, endpoint] of [['shipped', shipped, ORDER_TIMELINE_ENDPOINT], ['due', due, SHIPPING_ENDPOINT]]) {
             if (result.status === 'rejected') audit('upstream_error', result.reason?.endpoint || endpoint, `${part}: ${failureReason(result.reason)}`);
           }
           const report = shipped.status === 'fulfilled' ? shipped.value : null;
@@ -85,8 +84,8 @@ function createNotifications({ config, store, shipx, line, tokens = null, clock 
           if (error && job.attempts === 0) throw error;
           store.transaction(() => {
             const messages = [];
-            if (report) messages.push(dailyShippedReply(report, group.company_name || group.name, scheduledTime, config.origin,
-              shippedReportLink(store, group, report, scheduledTime, config.origin, clock().getTime())).message);
+            if (report) messages.push(addCompanyHeader(dailyShippedReply(report, group.company_name || group.name, scheduledTime, config.origin,
+              shippedReportLink(store, group, report, scheduledTime, config.origin, clock().getTime())), group.company_name).message);
             if (followUp) {
               let url;
               if (Object.values(followUp).some(orders => orders.length)) {
@@ -94,10 +93,10 @@ function createNotifications({ config, store, shipx, line, tokens = null, clock 
                 link.hash = store.saveShippingReport(group, day, scheduledTime, followUp, clock().getTime());
                 url = link.href;
               }
-              messages.push(shippingFollowUpReply(followUp, day, scheduledTime, url).message);
+              messages.push(addCompanyHeader(shippingFollowUpReply(followUp, day, scheduledTime, url), group.company_name).message);
             }
             if (error) {
-              const missing = [shipped.status === 'rejected' && 'ยอดสแกนจัดส่ง', due.status === 'rejected' && 'ข้อมูลออเดอร์ค้างส่ง'].filter(Boolean).join('และ');
+              const missing = [shipped.status === 'rejected' && 'ยอดออเดอร์ที่เข้าสถานะกำลังขนส่ง', due.status === 'rejected' && 'ข้อมูลออเดอร์ค้างส่ง'].filter(Boolean).join('และ');
               messages.push({ type: 'text', text: `รอบ ${scheduledTime} น. ยังตรวจสอบ${missing}จาก ShipX ไม่ได้ค่ะ` });
             }
             savePayload(messages);
@@ -117,7 +116,7 @@ function createNotifications({ config, store, shipx, line, tokens = null, clock 
           }
           if (!matches()) { finish('cancelled'); return; }
           addShippingIssuesLink(reply, shippingIssuesLink(store, group, report, scheduledTime, config.origin, clock().getTime(), 'notification'));
-          savePayload(reply.message);
+          savePayload(addCompanyHeader(reply, group.company_name).message);
         }
         job = record();
       }

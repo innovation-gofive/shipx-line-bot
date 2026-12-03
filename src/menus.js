@@ -69,10 +69,6 @@ function addTimelineNavigation(reply, store, group, reference) {
   if (buttons.length) reply.message.contents.footer.contents.unshift({ type: 'box', layout: 'horizontal', spacing: 'sm', margin: 'sm', contents: buttons });
   return reply;
 }
-function addReorderPage(reply, store, group, page) {
-  reply.message.contents.footer.contents.unshift({type:'button',style:'primary',height:'sm',action:{type:'postback',label:'ดู SKU ถัดไป',displayText:'ขอดู SKU ถึงจุด Reorder หน้าถัดไป',data:store.saveBotAction(group,'reorder:'+page)}});
-  return reply;
-}
 function relatedChoices(type) {
   if (type === 'order_timeline') return [];
   if (type === 'stock_overview') return ['reorder'];
@@ -84,10 +80,10 @@ function relatedChoices(type) {
 }
 
 const quickChoices = [
-  { key: 'orders', label: 'Order', displayText: 'ขอดูมอนิเตอร์ออเดอร์ของวันนี้' },
-  { key: 'stock', label: 'Stock', displayText: 'ขอดูมอนิเตอร์สต็อกตอนนี้' },
-  { key: 'delivery', label: 'Report', displayText: 'ขอดูรายงานการจัดส่งวันนี้' },
-  { key: 'help', label: 'Help', displayText: 'ขอดูตัวอย่างคำถามสำหรับใช้งาน Shiny' },
+  { key: 'orders', label: '📦 Order', displayText: 'ขอดูมอนิเตอร์ออเดอร์ของวันนี้' },
+  { key: 'stock', label: '📊 Stock', displayText: 'ขอดูมอนิเตอร์สต็อกตอนนี้' },
+  { key: 'delivery', label: '🚚 Report', displayText: 'ขอดูรายงานการจัดส่งวันนี้' },
+  { key: 'help', label: '💡 Help', displayText: 'ขอดูตัวอย่างคำถามสำหรับใช้งาน Shiny' },
 ];
 function addQuickReplies(reply, store, group) {
   if (!group?.active || !group.bot_present || !group.company_id) return reply;
@@ -103,4 +99,4 @@ function addQuickReplies(reply, store, group) {
   reply.message.quickReply = { items: actions };
   return reply;
 }
-module.exports = { helpReply, questionExamplesReply, addChoices, choiceByKey, addReorderPage, addTimelineNavigation, relatedChoices, addQuickReplies };
+module.exports = { helpReply, questionExamplesReply, addChoices, choiceByKey, addTimelineNavigation, relatedChoices, addQuickReplies };

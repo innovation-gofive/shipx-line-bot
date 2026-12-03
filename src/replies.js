@@ -9,7 +9,10 @@ const fmt = value => number.format(value);
 const dateLabel = date => date.split('-').reverse().join('/');
 const text = (value, options = {}) => ({ type: 'text', text: value, wrap: true, color: ink, size: 'sm', ...options });
 const box = (contents, options = {}) => ({ type: 'box', layout: 'vertical', contents, spacing: 'sm', ...options });
-const pair = ([label, value, highlight, style = {}], emphasis) => ({
+const pair = ([label, value, highlight, style = {}], emphasis) => style.orderLine ? box([
+  text(label, { weight: 'bold', color: accent, wrap: false, maxLines: 1, adjustMode: 'shrink-to-fit' }),
+  text(value, { size: 'xs', color: style.color || muted }),
+], { spacing: 'xs', margin: 'sm' }) : ({
   type: 'box', layout: 'horizontal', spacing: 'sm',
   contents: emphasis ? [
     text(label, { flex: 4, gravity: 'center', weight: 'bold', color: '#FFD36C', size: 'md' }),
@@ -62,12 +65,37 @@ function card(title, subtitle, sections, note, altDetail = subtitle, metric, foo
 }
 function withVariables(reply, variables) { reply.view.variables = variables; return reply; }
 
+function addCompanyHeader(reply, companyName) {
+  if (reply.message?.type !== 'flex') return reply;
+  const company = (typeof companyName === 'string' ? companyName.replace(/[\x00-\x1f\x7f]/g, ' ').trim().slice(0, 150).toWellFormed() : '') || 'ยังไม่ระบุชื่อบริษัท';
+  const footerLabel = `${company} x APF`;
+  const stamp = bubble => {
+    if (bubble?.type !== 'bubble' || !bubble.header?.contents) return;
+    // Replace the generic tagline while preserving the title and status colours.
+    bubble.header.contents[2] = text(company, { weight: 'bold', size: 'sm', color: bubble.header.contents[0]?.color || '#FFFFFF' });
+    const branding = bubble.footer?.contents?.at(-1);
+    if (branding?.type === 'text') branding.text = footerLabel;
+  };
+  if (reply.message.contents.type === 'carousel') reply.message.contents.contents.forEach(stamp);
+  else stamp(reply.message.contents);
+  if (reply.view) reply.view.footerLabel = footerLabel;
+  if (!reply.message.altText.startsWith(`${company} · `)) reply.message.altText = `${company} · ${reply.message.altText}`.slice(0, 350).toWellFormed();
+  return reply;
+}
+
 function handoffReply(id, companyName, reason) {
   const reference = id ? `SH-${String(id).padStart(6,'0')}` : 'รอตรวจสอบเพิ่มเติม';
   return card('💬 ให้แอดมินช่วยดูต่อค่ะ', reason==='company_access_not_verified'?'ขณะนี้ Shiny ยังตรวจสอบข้อมูลบริษัทนี้ไม่ได้ค่ะ':'Shiny ยังยืนยันคำตอบนี้ไม่ได้ค่ะ',
     [{ rows:[['สถานะ','รอแอดมินตรวจสอบ'],...(id ? [['เลขรับเรื่อง',reference]] : [])], detail:'รอทางแอดมินตรวจสอบเพิ่มเติมให้นะคะ 💛' }],
     id ? 'บันทึกคำถามให้ทีมดูแลแล้วค่ะ' : 'แอดมินจะช่วยตรวจข้อมูลเพิ่มเติมให้ค่ะ', reference,undefined,companyName || 'Shiny × ShipX',
     {color:'#9C650C',background:'#FFF1CF'});
+}
+
+function adminRequestReply(id, message, companyName) {
+  const reference = id ? `SH-${String(id).padStart(6, '0')}` : 'ตัวอย่าง';
+  return card('📨 ฝากเรื่องถึงแอดมิน', id ? 'เปิดเรื่องให้แอดมินตรวจสอบแล้วจ้าาา' : 'ตัวอย่างการฝากเรื่องถึงแอดมิน',
+    [{ rows: [['สถานะ', id ? 'รอแอดมินตรวจสอบ' : 'ยังไม่ได้ส่งข้อความ'], ...(id ? [['เลขรับเรื่อง', reference]] : [])], detail: message }],
+    id ? 'บันทึกข้อความไว้แล้ว รอทางแอดมินตรวจสอบเพิ่มเติมให้จ้าาา' : 'นี่เป็นตัวอย่าง ยังไม่ได้ส่งเข้ากลุ่มแอดมิน', reference, undefined, companyName);
 }
 
 function orderReply(order, companyName) {
@@ -128,28 +156,29 @@ function addShippingIssuesLink(reply, url) {
   return reply;
 }
 
-function stockOverviewReply(report, reorderOnly = false, companyName = '', page = 0, url) {
-  const start = page * 8;
+function stockOverviewReply(report, reorderOnly = false, companyName = '', _page = 0, url) {
   const rows = [
     ['SKU ทั้งหมด', fmt(report.totalSkus)], ['มีพร้อมขาย', fmt(report.readySkus)],
     ['พร้อมขายหมด', fmt(report.outOfStockSkus), report.outOfStockSkus > 0],
     ['ถึงจุด Reorder', fmt(report.reorderSkus), report.reorderSkus > 0],
   ];
-  const sections = reorderOnly ? report.reorder.slice(start, start + 8).map(item => ({
-    heading: [item.sku, item.name?.slice(0, 60)].filter(Boolean).join(' · '),
+  const sections = reorderOnly ? report.reorder.slice(0, 3).map(item => ({
+    heading: [item.sku, item.name?.slice(0, 40)].filter(Boolean).join(' · '),
     rows: [
       ['พอขายได้', stockCoverage(item).label, true], ['พร้อมขาย', `${fmt(item.ready)} หน่วย`],
-      ...(item.qtyToOrder > 0 ? [['แนะนำเติม', `${fmt(item.qtyToOrder)} หน่วย`, true]] : []),
-    ], detail: item.avgDay > 0 ? `ใช้เฉลี่ย ${fmt(item.avgDay)} หน่วย/วัน` :
-      stockCoverage(item).days === null ? 'ยังไม่มีอัตราใช้สำหรับประเมินจำนวนวัน' : 'จำนวนวันที่พอขายตามข้อมูล ShipX',
+    ],
   })) : [{ heading: 'เช็กจำนวนพร้อมขาย', rows }];
   if (!sections.length) sections.push({ rows: [['ผลการตรวจ', 'ยังไม่มี SKU ถึงจุด Reorder']] });
-  const pageNote = reorderOnly && report.reorderSkus > 8 ? `แสดง ${start + 1}–${Math.min(start + 8, report.reorderSkus)} จาก ${fmt(report.reorderSkus)} SKU · ` : '';
+  const previewNote = reorderOnly && report.reorderSkus > 3 ? `แสดงตัวอย่าง 3 จาก ${fmt(report.reorderSkus)} SKU · อีก ${fmt(report.reorderSkus - 3)} รายการดูในลิงก์ · ` : '';
   const reply = card(reorderOnly ? '🔔 สินค้าที่ควรเติม' : '📦 ภาพรวมสต็อก', companyName || 'ข้อมูลของบริษัทในกลุ่มนี้', sections,
-    `${pageNote}${reorderOnly ? 'จำนวนวันเป็นค่าประมาณจากข้อมูลยอดใช้ของ ShipX' : 'นับเฉพาะจำนวนพร้อมขาย'}${report.missingThresholdSkus ? ` · ยังไม่มีจุด Reorder ${fmt(report.missingThresholdSkus)} SKU` : ''}`,
+    `${previewNote}${reorderOnly ? 'จำนวนวันเป็นค่าประมาณ' : 'นับเฉพาะจำนวนพร้อมขาย'}${report.missingThresholdSkus ? ` · ยังไม่มีจุด Reorder ${fmt(report.missingThresholdSkus)} SKU` : ''}`,
     `${fmt(report.reorderSkus)} SKU ควรเติม`, { label: reorderOnly ? 'ควรเติมสินค้า' : 'จำนวน SKU', value: fmt(reorderOnly ? report.reorderSkus : report.totalSkus), warning: reorderOnly && report.reorderSkus > 0 }, companyName || undefined);
-  if (url) reply.message.contents.body.contents.push(text('ดูรายละเอียดสต็อกทั้งหมด ›', { size: 'xs', color: accent, align: 'center', margin: 'sm',
-    action: { type: 'uri', label: 'ดูรายละเอียดสต็อกทั้งหมด', uri: url } }));
+  if (url) {
+    const details = new URL(url);
+    if (reorderOnly) details.searchParams.set('filter', 'reorder');
+    reply.message.contents.body.contents.push(text(reorderOnly ? 'ดูสินค้าที่ควรเติมทั้งหมด ›' : 'ดูรายละเอียดสต็อกทั้งหมด ›', { size: 'xs', color: accent, align: 'center', margin: 'sm',
+      action: { type: 'uri', label: 'ดูรายละเอียดสต็อก', uri: details.href } }));
+  }
   return reply;
 }
 
@@ -222,7 +251,8 @@ function shippingReply(report, issuesOnly = false, notificationTime = null) {
   if (issuesOnly && report.problems.length) {
     sections.push({
       heading: `⚠️ ต้องติดตามก่อนส่ง ${fmt(report.toPack)} ออเดอร์`,
-      rows: report.problems.map((order, i) => [`${i + 1}. ${order.orderNo}`, [order.platform, order.status].filter(Boolean).join(' · ')]),
+      rows: report.problems.map((order, i) => [`${i + 1}. ${order.orderNo}`, [order.platform, order.status].filter(Boolean).join(' · '), false,
+        { orderLine: true, color: statusTheme(order.status).color }]),
       detail: report.toPack > report.problems.length ? `แสดง ${report.problems.length} รายการแรกจากทั้งหมด ${fmt(report.toPack)} รายการ` : undefined,
     });
   }
@@ -257,7 +287,7 @@ function dailyShippedReply(report, companyName, notificationTime, assetBase, url
   const detail = report.b2bExpress ? `ยอด B2B รวม Express ${fmt(report.b2bExpress)} ออเดอร์` : undefined;
   const sections = [{ rows, detail }, { rows: [['Total', fmt(report.total)]], emphasis: true }];
   const reply = card(`${assetBase ? '' : '🚚 '}สรุปงานที่จัดส่ง ${date}`, companyName, sections,
-    `นับออเดอร์ที่สแกนส่งออกครบทุกกล่องถึง ${notificationTime} น. (เวลาไทย)`,
+    `นับออเดอร์ที่เปลี่ยนเป็นกำลังขนส่งในวันที่ ${date} ถึง ${notificationTime} น. (เวลาไทย) · ออเดอร์ละ 1 ครั้ง`,
     `${companyName} · ${fmt(report.total)} ออเดอร์`, undefined, undefined, { logo: asset('delivery') });
   if (url && report.total) reply.message.contents.body.contents.push(text('ดูออเดอร์ที่จัดส่งแล้ว ›', {
     size: 'xs', color: accent, align: 'center', margin: 'sm',
@@ -290,4 +320,4 @@ function shippingFollowUpReply(groups, date, notificationTime, url) {
   return summary;
 }
 
-module.exports = { orderReply, orderTimelineReply, addShippingIssuesLink, stockReply, overviewReply, salesReply, shippingReply, dailyShippedReply, shippingFollowUpReply, stockOverviewReply, handoffReply, card };
+module.exports = { orderReply, orderTimelineReply, addShippingIssuesLink, addCompanyHeader, stockReply, overviewReply, salesReply, shippingReply, dailyShippedReply, shippingFollowUpReply, stockOverviewReply, handoffReply, adminRequestReply, card };

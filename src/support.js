@@ -5,6 +5,7 @@ const GROUP_ID = /^C[0-9a-f]{32}$/i;
 const invalid = (message, status = 400) => Object.assign(new Error(message), { status });
 const caseNumber = id => `SH-${String(id).padStart(6, '0')}`;
 const reasons = {
+  customer_request: 'ลูกค้าฝากข้อความถึง Admin',
   company_access_not_verified:'ยังยืนยันสิทธิ์ข้อมูลบริษัทไม่ได้',
   unsupported: 'ยังไม่เข้าใจคำถาม', upstream_error: 'ตรวจข้อมูลจาก ShipX ไม่สำเร็จ',
   configuration_required: 'ต้องตรวจการตั้งค่า', stock_unavailable: 'ยังตรวจยอดสต๊อกไม่ได้',
@@ -136,7 +137,7 @@ class SupportDesk {
         const item = this.db.prepare('SELECT * FROM support_cases WHERE id=?').get(job.case_id);
         if (!item || item.status === 'resolved' || item.reason === 'unsupported') { this.db.prepare("UPDATE admin_alert_jobs SET state='cancelled' WHERE job_key=?").run(job.job_key); continue; }
         url.searchParams.set('view','unanswered'); url.searchParams.set('case',item.id);
-        reply = card('💬 คำถามรอ Admin', `${caseNumber(item.id)} · ${item.company_name}`,
+        reply = card(item.reason === 'customer_request' ? '📨 ลูกค้าฝากข้อความ' : '💬 คำถามรอ Admin', `${caseNumber(item.id)} · ${item.company_name}`,
           [{ rows:[['กลุ่มลูกค้า',item.group_name],['สาเหตุ',reasons[item.reason] || 'ต้องตรวจสอบเพิ่มเติม']],detail:item.question }],
           'โปรดรับเรื่องในหน้า Admin และตอบลูกค้าในกลุ่ม LINE เดิม', undefined, undefined, 'SHINY · ADMIN DESK');
       } else {

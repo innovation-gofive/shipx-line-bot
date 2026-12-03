@@ -1,13 +1,14 @@
-const { SEARCH_ENDPOINT, VARIANT_ENDPOINT, STOCK_ENDPOINT, DAILY_ENDPOINT, SALES_ENDPOINT, SHIPPING_ENDPOINT, SHIPPING_HISTORY_ENDPOINT, ORDER_TIMELINE_ENDPOINT } = require('./shipx');
+const { SEARCH_ENDPOINT, VARIANT_ENDPOINT, STOCK_ENDPOINT, DAILY_ENDPOINT, SALES_ENDPOINT, SHIPPING_ENDPOINT, ORDER_TIMELINE_ENDPOINT } = require('./shipx');
 const { parseCommand, interpret, createClassifier, HELP } = require('./intent');
 const { createPresenter } = require('./ai-response');
-const { orderReply, orderTimelineReply, addShippingIssuesLink, stockReply, overviewReply, salesReply, shippingReply, dailyShippedReply, stockOverviewReply, handoffReply } = require('./replies');
+const { orderReply, orderTimelineReply, addShippingIssuesLink, addCompanyHeader, stockReply, overviewReply, salesReply, shippingReply, dailyShippedReply, stockOverviewReply, handoffReply, adminRequestReply } = require('./replies');
 const { shippedReportLink, shippingIssuesLink } = require('./shipping-report');
-const { helpReply, questionExamplesReply, addChoices, addReorderPage, addTimelineNavigation, choiceByKey, relatedChoices, addQuickReplies } = require('./menus');
+const { helpReply, questionExamplesReply, addChoices, addTimelineNavigation, choiceByKey, relatedChoices, addQuickReplies } = require('./menus');
 const { stockReportLink } = require('./stock-page');
 const { failureReason } = require('./service-error');
 const { NOTIFICATION_TIME_ZONE } = require('./notification-time');
 const { conversationReply, fallbackConversation } = require('./conversation');
+const { adminRequest } = require('./admin-request');
 const bangkokTime = new Intl.DateTimeFormat('en-GB', { timeZone: NOTIFICATION_TIME_ZONE, hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
 const NOT_FOUND = 'ไม่พบ Order นี้ในบริษัทที่ผูกกับกลุ่ม กรุณาตรวจสอบเลข Order อีกครั้ง';
 const GROUP_ID = /^C[0-9a-f]{32}$/i;
@@ -21,14 +22,17 @@ const features = {
   sales: { permission: 'report_enabled', action: 'report.sales', endpoint: SALES_ENDPOINT, label: 'ดูรายงานยอดขาย' },
   shipping: { permission: 'report_enabled', action: 'report.shipping', endpoint: SHIPPING_ENDPOINT, label: 'ดูความคืบหน้าการจัดส่ง' },
   shipping_issues: { permission: 'report_enabled', action: 'report.shipping_issues', endpoint: SHIPPING_ENDPOINT, label: 'ดูออเดอร์ที่ต้องติดตาม' },
-  daily_shipped: { permission: 'report_enabled', action: 'report.daily_shipped', endpoint: SHIPPING_HISTORY_ENDPOINT, label: 'ดูรายงานจัดส่งรายวัน' },
+  daily_shipped: { permission: 'report_enabled', action: 'report.daily_shipped', endpoint: SHIPPING_ENDPOINT + ' + ' + ORDER_TIMELINE_ENDPOINT, label: 'ดูรายงานจัดส่งรายวัน' },
 };
 function active(group) { return !!(group?.active && group.bot_present && group.company_id); }
 async function answerCommand({ store, shipx, groupId, text, actor = null, question, classify = null, present = null, actionPage = 0, escalate = false, requestId = null, quickReplyEnabled = false }) {
   const group = store.group(groupId);
   const audit = { actor, groupId, companyId: group?.company_id || null, action: 'bot.request',
     question: String(question ?? text ?? '').slice(0, 450).toWellFormed() };
-  const complete = reply => ({ ...(quickReplyEnabled ? addQuickReplies(reply, store, group) : reply), revision: group?.revision });
+  const complete = reply => {
+    addCompanyHeader(reply, group?.company_name);
+    return { ...(quickReplyEnabled ? addQuickReplies(reply, store, group) : reply), revision: group?.revision };
+  };
   const plain = text => complete({ text });
   const handoff = (reason, detail = null) => {
     const current = store.group(groupId);
@@ -40,6 +44,16 @@ async function answerCommand({ store, shipx, groupId, text, actor = null, questi
   if (!active(group)) {
     store.audit({ ...audit, outcome: 'denied' });
     return plain('กลุ่มนี้ยังไม่ได้เปิดใช้งาน กรุณาติดต่อผู้ดูแลเพื่อผูกบริษัทและเปิดสิทธิ์ค่ะ');
+  }
+  const requestedAdmin = adminRequest(text);
+  if (requestedAdmin) {
+    if (!requestedAdmin.message) {
+      store.audit({ ...audit, action: 'bot.request', outcome: 'help' });
+      return plain('ต้องการฝากข้อความอะไรให้แอดมินช่วยดู พิมพ์ “Shiny แจ้ง admin ตามด้วยข้อความ” ได้เลยจ้าาา');
+    }
+    const item = escalate && requestId ? store.support.create({ requestId, group, actor, question: audit.question, reason: 'customer_request' }) : null;
+    store.audit({ ...audit, action: item ? 'support.open' : 'bot.request', outcome: item ? 'open' : 'preview', reference: item ? String(item.id) : null });
+    return complete(adminRequestReply(item?.id, requestedAdmin.message, group.company_name));
   }
   const conversation = conversationReply({ text, group, userId: actor, store });
   if (conversation !== null) {
@@ -80,7 +94,7 @@ async function answerCommand({ store, shipx, groupId, text, actor = null, questi
     return plain(fallbackConversation(group, feature.label));
   }
   if (!stillAllowed()) return changed();
-  let reply, outcome, issuesReport, nextStockPage = null, configurationRequired = false, accessUnavailable = false;
+  let reply, outcome, issuesReport, configurationRequired = false, accessUnavailable = false;
   audit.endpoint = feature.endpoint;
   try {
     if (command.type === 'order') {
@@ -98,9 +112,7 @@ async function answerCommand({ store, shipx, groupId, text, actor = null, questi
     } else if (['stock_overview', 'stock_reorder'].includes(command.type)) {
       const report = await shipx.stockOverview(group.company_id);
       if (!stillAllowed()) return changed();
-      const page = Number.isInteger(actionPage) && actionPage > 0 ? Math.min(actionPage, Math.max(0, Math.ceil(report.reorderSkus / 8) - 1)) : 0;
-      reply = stockOverviewReply(report, command.type === 'stock_reorder', group.company_name, page, stockReportLink(store, group, report, shipx.config?.origin));
-      if (command.type === 'stock_reorder' && (page + 1) * 8 < report.reorderSkus) nextStockPage = page + 1;
+      reply = stockOverviewReply(report, command.type === 'stock_reorder', group.company_name, 0, stockReportLink(store, group, report, shipx.config?.origin));
       outcome = 'success';
     } else if (['shipping', 'shipping_issues'].includes(command.type)) {
       const report = await shipx.shippingProgress(group.company_id, new Date(), command.offset || 0);
@@ -147,7 +159,6 @@ async function answerCommand({ store, shipx, groupId, text, actor = null, questi
   if (reply) {
     if (issuesReport) addShippingIssuesLink(reply, shippingIssuesLink(store, group, issuesReport, bangkokTime.format(new Date()), shipx.config?.origin));
     if (command.type === 'order_timeline') addTimelineNavigation(reply, store, group, command.reference);
-    if (nextStockPage !== null) addReorderPage(reply, store, group, nextStockPage);
     return complete(addChoices(reply, store, group, relatedChoices(command.type), true));
   }
   if (configurationRequired) return handoff('configuration_required', audit.detail);

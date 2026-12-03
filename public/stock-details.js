@@ -41,6 +41,8 @@ async function openReport() {
     if (response.status === 404) { byId('status').textContent = unavailable; return; }
     if (!response.ok) throw new Error('Report unavailable');
     const report = await response.json(); items = report.items;
+    const initialFilter = new URLSearchParams(location.search).get('filter');
+    if (['all', 'reorder', 'empty', 'ready'].includes(initialFilter)) byId('filter').value = initialFilter;
     byId('company').textContent = report.companyName;
     byId('at').textContent = 'ข้อมูล ณ ' + new Intl.DateTimeFormat('th-TH', { timeZone: 'Asia/Bangkok', dateStyle: 'medium', timeStyle: 'short' }).format(report.at);
     byId('summary').replaceChildren(...[
