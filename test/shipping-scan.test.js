@@ -199,6 +199,32 @@ test('fast report verification returns the final LINE card directly without a du
   await f.tick(); assert.equal(f.sent.length, 0);
 });
 
+test('LINE shipping reports accept timezone-less Thai API timestamps without opening an Admin case', async t => {
+  let localTime;
+  const f = setup(t, async url => {
+    if (url.pathname === SHIPPING_HISTORY_ENDPOINT) {
+      localTime = new Date(Date.parse(url.searchParams.get('toDate')) + 7 * 3600000).toISOString().replace(/Z$/, '');
+      return history([2], { dateCreated: localTime });
+    }
+    if (url.pathname.endsWith('/detail')) return Response.json({ data: row(2) });
+    return Response.json({ data: { orderId: 2, timeline: [
+      { ...event(), eventId: 2, statusCode: 4002, previousStatusCode: 2005, timestamp: null },
+      { ...event(), timestamp: localTime },
+    ] } });
+  });
+  const reply = await answerCommand({ store: f.store, shipx: f.shipx, shippingReports: f.queue, groupId,
+    text: 'รายงานการจัดส่งวันนี้', actor: 'USER', escalate: true, requestId: 'thai-timeline-report' });
+  assert.match(reply.text, /Total: 1/); assert.doesNotMatch(reply.text, /รอแอดมิน|กำลังรวบรวม/);
+  assert.equal(f.store.support.list().total, 0);
+  const job = f.store.db.prepare('SELECT * FROM shipping_scans').get();
+  assert.equal(job.state, 'ready');
+  const view = f.queue.view(job);
+  assert.equal(view.report.orders[0].shippedAt, localTime + '+07:00');
+  const html = renderShippingScan('ABC Logistics', view);
+  assert(html.includes('datetime="' + localTime + '+07:00"'));
+  await f.tick(); assert.equal(f.sent.length, 0);
+});
+
 test('the fast response budget preserves completed orders and resumes only unfinished work without a timeout retry', async t => {
   let block = true;
   const f = setup(t, async (url, options) => {

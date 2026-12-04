@@ -69,15 +69,43 @@ test('latest-transit lookup reads another descending page only when needed and s
   assert.equal((await f.client.dailyShippedOrders(101,cutoff)).total,1);assert.deepEqual(pages,[1,2]);
 });
 
-test('malformed, cross-order, repeated, unordered and unzoned latest histories fail closed', async () => {
+test('malformed, cross-order, repeated and unordered latest histories fail closed', async () => {
   const examples=[
     ()=>timeline(2,[event()]),()=>timeline(1,null),()=>timeline(1,[event(),event()]),
     ()=>timeline(1,[event(1),event(2,{timestamp:'2026-12-03T12:00:00+07:00'})]),
-    ...[null,'not-a-time','2026-02-30T10:00:00Z','2026-12-03T10:00:00'].map(timestamp=>()=>timeline(1,[event(1,{timestamp})])),
+    ...[null,'not-a-time','2026-02-30T10:00:00Z'].map(timestamp=>()=>timeline(1,[event(1,{timestamp})])),
     ()=>timeline(1,[event(1,{previousStatusCode:null})]),
   ];
   for(const value of examples){const f=fixture({events:{1:value}});await assert.rejects(f.client.dailyShippedOrders(101,cutoff));}
   const f=fixture({ids:[1,2],events:{2:()=>timeline(999,[event()])}});await assert.rejects(f.client.dailyShippedOrders(101,cutoff));
+});
+
+test('timezone-less ShipX timestamps use Thai time, preserving midnight, fractional seconds and cutoff boundaries', async () => {
+  const f=fixture({ids:[1,2,3,4,5],events:{
+    1:[event(1,{timestamp:'2026-12-03T00:00:00.0000000'})],
+    2:[event(1,{timestamp:'2026-12-03T18:00:00.0000000'})],
+    3:[event(1,{timestamp:'2026-12-03T18:00:00.001'})],
+    4:[event(1,{timestamp:'2026-12-02T23:59:59.9999999'})],
+    5:[event(1,{timestamp:'2026-12-03T12:00:00Z'})],
+  }});
+  const report=await f.client.dailyShippedOrders(101,cutoff);
+  assert.deepEqual(report.orders.map(row=>row.orderNo),['ORDER-1','ORDER-2']);
+  assert.equal(report.orders[0].shippedAt,'2026-12-03T00:00:00.0000000+07:00');
+  assert.equal(report.orders[1].shippedAt,'2026-12-03T18:00:00.0000000+07:00');
+});
+
+test('unrelated events without times cannot block a valid transit report, while a missing real transit time remains an explicit error', async () => {
+  const f=fixture({events:{1:[
+    event(4,{statusCode:4002,previousStatusCode:2005,timestamp:null}),
+    event(3,{eventType:'PACKED_STATUS_PRESERVED',timestamp:'not-a-time'}),
+    event(2,{previousStatusCode:2005,timestamp:null}),
+    event(1,{timestamp:'2026-12-03T10:00:00'}),
+  ]}});
+  assert.equal((await f.client.dailyShippedOrders(101,cutoff)).total,1);
+  for(const [timestamp,diagnostic]of [[null,'missing_timestamp'],[123,'timestamp_not_string'],['2026-02-30T10:00:00','invalid_timestamp_format']]){
+    const bad=fixture({events:{1:[event(1,{timestamp})]}});
+    await assert.rejects(bad.client.dailyShippedOrders(101,cutoff),{reason:'shipping_transition_time_not_verified',diagnostic});
+  }
 });
 
 test('wrong-company detail is rejected before its history, and invalid batches never become zero totals', async () => {

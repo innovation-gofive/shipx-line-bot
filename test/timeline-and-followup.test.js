@@ -93,17 +93,19 @@ test('malformed, cross-order, repeated and out-of-order histories fail closed', 
   await assert.rejects(repeated.orderTimeline(101, reference), error => error.reason === 'order_history_event_not_verified');
 });
 
-test('unknown or missing historical times and statuses are explicit, with no invented history', async () => {
+test('missing historical times stay explicit and timezone-less ShipX times display in Thai time', async () => {
   const client = new ShipXClient(config, async url => url.pathname === SEARCH_ENDPOINT ? search() : history([
     event(1, { timestamp: undefined, statusCode: 9999 }),
     event(2, { timestamp: '2026-12-01T10:00:00' }),
-    event(3, { statusCode: 2002, previousStatusCode: 2002 }),
-    event(4, { eventType: 'PACKED_STATUS_PRESERVED', previousStatusCode: null }),
+    event(3, { statusCode: 2002, previousStatusCode: 2002, timestamp: '2026-12-01T10:01:00+07:00' }),
+    event(4, { eventType: 'PACKED_STATUS_PRESERVED', previousStatusCode: null, timestamp: '2026-12-01T10:02:00+07:00' }),
   ]));
   const result = await client.orderTimeline(101, reference);
   assert.equal(result.events.length, 2);
   const reply = orderTimelineReply(result, 'ABC');
-  assert.match(reply.text, /ShipX ไม่ระบุเวลา/); assert.match(reply.text, /API ไม่ระบุเขตเวลา/);
+  assert.match(reply.text, /ShipX ไม่ระบุเวลา/); assert.doesNotMatch(reply.text, /API ไม่ระบุเขตเวลา/);
+  assert.equal(result.events[1].timestamp, '2026-12-01T10:00:00+07:00');
+  assert.match(reply.text, /01\/12\/2026.*10:00/);
   assert.match(reply.text, /ยังระบุความหมายของสถานะนี้ไม่ได้/);
   assert.equal(timelineTimestamp('2026-02-30T10:00:00Z'), null);
   const empty = orderTimelineReply({ order: result.order, events: [] }, 'ABC');

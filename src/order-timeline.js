@@ -9,8 +9,11 @@ function timelineTimestamp(value) {
   if (typeof value !== 'string' || !ISO_DATE_TIME.test(value)) return null;
   const local = value.replace(/(?:Z|[+-]\d{2}:\d{2})$/i, '');
   const parsed = Date.parse(local + 'Z');
-  if (!Number.isFinite(parsed) || new Date(parsed).toISOString().slice(0, 19) !== local.slice(0, 19) || !Number.isFinite(Date.parse(/(?:Z|[+-]\d{2}:\d{2})$/i.test(value) ? value : value + 'Z'))) return null;
-  return value;
+  if (!Number.isFinite(parsed) || new Date(parsed).toISOString().slice(0, 19) !== local.slice(0, 19)) return null;
+  // ShipX's timezone-less Timeline values are Thai local time, confirmed by the owner.
+  // Always attach the offset before parsing so the container's timezone cannot shift the report day.
+  const normalized = /(?:Z|[+-]\d{2}:\d{2})$/i.test(value) ? value : value + '+07:00';
+  return Number.isFinite(Date.parse(normalized)) ? normalized : null;
 }
 
 // The documented V1 contract has pageNumber/pageSize but no pagination metadata.
@@ -60,12 +63,18 @@ async function fetchLatestShippingTransition(client, orderId, signal) {
     for (const item of json.data.timeline) {
       if (!Number.isSafeInteger(item?.eventId) || item.eventId < 1 || seen.has(item.eventId) || !Number.isSafeInteger(item.statusCode)) throw error('order_history_event_not_verified');
       seen.add(item.eventId);
+      if (item.eventType === 'PACKED_STATUS_PRESERVED' || item.eventType === 'ORDER_CREATED' || item.previousStatusCode === item.statusCode) continue;
       const timestamp = timelineTimestamp(item.timestamp);
-      if (!timestamp || !/(?:Z|[+-]\d{2}:\d{2})$/i.test(timestamp)) throw error('shipping_transition_time_not_verified');
+      if (!timestamp) {
+        if (item.statusCode !== 2005) continue;
+        throw Object.assign(error('shipping_transition_time_not_verified'), {
+          diagnostic: item.timestamp == null ? 'missing_timestamp' : typeof item.timestamp !== 'string' ? 'timestamp_not_string' : 'invalid_timestamp_format',
+        });
+      }
       const instant = Date.parse(timestamp);
       if (instant > last) throw error('order_history_sort_not_verified');
       last = instant;
-      if (item.eventType === 'PACKED_STATUS_PRESERVED' || item.eventType === 'ORDER_CREATED' || item.statusCode !== 2005 || item.previousStatusCode === 2005) continue;
+      if (item.statusCode !== 2005) continue;
       if (!Number.isSafeInteger(item.previousStatusCode)) throw error('shipping_transition_not_verified');
       latest ||= timestamp;
     }
