@@ -21,7 +21,7 @@ function fixture({ ids = [1], batches, orders = {}, events = {} } = {}) {
     assert(ids.includes(id), 'An order outside the report was requested');
     if (url.pathname.endsWith('/detail')) return Response.json({data:detail(id,orders[id])});
     assert.equal(options.method,'GET');
-    assert.equal(url.searchParams.get('sortDirection'),'desc'); assert.equal(url.searchParams.get('pageSize'),'25');
+    assert.equal(url.searchParams.get('sortDirection'),'desc'); assert.equal(url.searchParams.get('pageSize'),'100');
     assert(!url.searchParams.has('startDate')); assert(!url.searchParams.has('endDate'));
     const values = events[id] || [event()];
     return typeof values === 'function' ? values(url) : timeline(id,values);
@@ -60,24 +60,51 @@ test('the Bangkok day and exact cutoff are applied to the latest timestamp, not 
   assert.equal(report.orders[0].shippedAt,'2026-12-02T17:00:00Z');
 });
 
-test('latest-transit lookup reads another descending page only when needed and stops after finding it', async () => {
+test('latest-transit lookup reads every page, even when the first page already has a transit transition', async () => {
   const pages=[];
   const f=fixture({events:{1:url=>{
     const page=Number(url.searchParams.get('pageNumber'));pages.push(page);assert(page<=2);
-    return timeline(1,page===1?Array.from({length:25},(_,i)=>event(i+1,{statusCode:4002,previousStatusCode:2005,timestamp:new Date(Date.parse('2026-12-03T12:00:00+07:00')-i*1000).toISOString()})):[event(26)]);
+    return timeline(1,page===1?Array.from({length:100},(_,i)=>event(i+1,{timestamp:'2026-12-02T10:00:00+07:00'})):[event(101)]);
   }}});
   assert.equal((await f.client.dailyShippedOrders(101,cutoff)).total,1);assert.deepEqual(pages,[1,2]);
 });
 
-test('malformed, cross-order, repeated and unordered latest histories fail closed', async () => {
+test('malformed, cross-order and repeated latest histories fail closed', async () => {
   const examples=[
     ()=>timeline(2,[event()]),()=>timeline(1,null),()=>timeline(1,[event(),event()]),
-    ()=>timeline(1,[event(1),event(2,{timestamp:'2026-12-03T12:00:00+07:00'})]),
     ...[null,'not-a-time','2026-02-30T10:00:00Z'].map(timestamp=>()=>timeline(1,[event(1,{timestamp})])),
     ()=>timeline(1,[event(1,{previousStatusCode:null})]),
   ];
   for(const value of examples){const f=fixture({events:{1:value}});await assert.rejects(f.client.dailyShippedOrders(101,cutoff));}
   const f=fixture({ids:[1,2],events:{2:()=>timeline(999,[event()])}});await assert.rejects(f.client.dailyShippedOrders(101,cutoff));
+});
+
+test('out-of-order and mixed-timezone events select the latest real transit timestamp instead of the first returned event', async () => {
+  const f=fixture({events:{1:[
+    event(1,{timestamp:'2026-12-02T23:00:00'}),
+    event(2,{timestamp:'2026-12-03T08:00:00Z'}),
+    event(3,{statusCode:4002,previousStatusCode:2005,timestamp:'2026-12-04T10:00:00'}),
+    event(4,{timestamp:'2026-12-03T10:00:00'}),
+    event(5,{timestamp:'2026-12-03T14:00:00+07:00'}),
+  ]}});
+  const report=await f.client.dailyShippedOrders(101,cutoff);
+  assert.equal(report.total,1); assert.equal(report.orders[0].shippedAt,'2026-12-03T08:00:00Z');
+});
+
+test('a newer transit event on a later page excludes an order from the requested day regardless of API sorting', async () => {
+  const pages=[];
+  const f=fixture({events:{1:url=>{
+    const page=Number(url.searchParams.get('pageNumber'));pages.push(page);
+    return timeline(1,page===1?Array.from({length:100},(_,i)=>event(i+1)):[event(101,{timestamp:'2026-12-04T10:00:00'})]);
+  }}});
+  assert.equal((await f.client.dailyShippedOrders(101,cutoff)).total,0);assert.deepEqual(pages,[1,2]);
+});
+
+test('an incomplete or repeated later page cannot turn an earlier match into a complete shipping total', async () => {
+  const repeated=fixture({events:{1:()=>timeline(1,Array.from({length:100},(_,i)=>event(i+1)))}});
+  await assert.rejects(repeated.client.dailyShippedOrders(101,cutoff),{reason:'order_history_event_not_verified'});
+  const oversized=fixture({events:{1:()=>timeline(1,Array.from({length:101},(_,i)=>event(i+1)))}});
+  await assert.rejects(oversized.client.dailyShippedOrders(101,cutoff),{reason:'order_history_not_verified'});
 });
 
 test('timezone-less ShipX timestamps use Thai time, preserving midnight, fractional seconds and cutoff boundaries', async () => {

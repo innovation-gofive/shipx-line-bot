@@ -33,7 +33,7 @@ test('filters only daily shipping-report candidates by latest transit date, once
     }
     const id=Number(url.pathname.split('/').at(-2));
     if(url.pathname.endsWith('/detail'))return response(rows[id-1]);
-    assert.equal(options.method,'GET');assert.deepEqual(Object.fromEntries(url.searchParams),{pageNumber:'1',pageSize:'25',sortDirection:'desc'});
+    assert.equal(options.method,'GET');assert.deepEqual(Object.fromEntries(url.searchParams),{pageNumber:'1',pageSize:'100',sortDirection:'desc'});
     fetched.push(id);return timeline(id,(histories[id]||[event(1)]).map(item=>({...item,triggeredBy:'SECRET',reason:'SECRET'})));
   });
   const report=await client.dailyShippedOrders(101,cutoff);assert.deepEqual(fetched.sort((a,b)=>a-b),rows.map(row=>row.orderId));

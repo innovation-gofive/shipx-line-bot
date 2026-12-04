@@ -225,6 +225,40 @@ test('LINE shipping reports accept timezone-less Thai API timestamps without ope
   await f.tick(); assert.equal(f.sent.length, 0);
 });
 
+test('an unsorted shipping timeline produces one final card and its exact detail list without an Admin handoff', async t => {
+  let latest, earlier, created;
+  const orderId = 7000001;
+  const f = setup(t, async url => {
+    if (url.pathname === SHIPPING_HISTORY_ENDPOINT) {
+      const cutoff = Date.parse(url.searchParams.get('toDate'));
+      const start = Date.parse(url.searchParams.get('fromDate'));
+      latest = new Date(Math.max(start, cutoff - 1000)).toISOString();
+      earlier = new Date(Math.max(start, cutoff - 3000)).toISOString();
+      created = new Date(Math.max(start, cutoff - 2000)).toISOString();
+      return history([orderId], { dateCreated: created });
+    }
+    if (url.pathname.endsWith('/detail')) return Response.json({ data: row(orderId) });
+    assert.equal(url.searchParams.get('pageSize'), '100');
+    return Response.json({ data: { orderId, timeline: [
+      { ...event(), eventId: 1, timestamp: earlier },
+      { ...event(), eventId: 2, timestamp: latest },
+      { ...event(), eventId: 3, statusCode: 4002, previousStatusCode: 2005, timestamp: created },
+    ] } });
+  });
+  const reply = await answerCommand({ store: f.store, shipx: f.shipx, shippingReports: f.queue, groupId,
+    text: 'รายงานการจัดส่งวันนี้', actor: 'USER', escalate: true, requestId: 'unsorted-timeline-report' });
+  assert.match(reply.text, /Total: 1/); assert.doesNotMatch(reply.text, /รอแอดมิน|กำลังรวบรวม/);
+  assert.equal(f.store.support.list().total, 0); assert.equal(f.calls.length, 3);
+  const job = f.store.db.prepare('SELECT * FROM shipping_scans').get();
+  assert.equal(job.state, 'ready');
+  const view = f.queue.view(job);
+  assert.deepEqual(view.report.orders, [{ orderNo: 'ORDER-' + orderId, channel: 'shopee', type: 'B2C', shippedAt: latest }]);
+  const html = renderShippingScan('ABC Logistics', view);
+  assert(html.includes('datetime="' + latest + '"'));
+  assert.match(html, /ORDER-7000001/);
+  await f.tick(); assert.equal(f.sent.length, 0);
+});
+
 test('the fast response budget preserves completed orders and resumes only unfinished work without a timeout retry', async t => {
   let block = true;
   const f = setup(t, async (url, options) => {
