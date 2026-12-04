@@ -25,7 +25,7 @@ const features = {
   sales: { permission: 'report_enabled', action: 'report.sales', endpoint: SALES_ENDPOINT, label: 'ดูรายงานยอดขาย' },
   shipping: { permission: 'report_enabled', action: 'report.shipping', endpoint: SHIPPING_ENDPOINT, label: 'ดูความคืบหน้าการจัดส่ง' },
   shipping_issues: { permission: 'report_enabled', action: 'report.shipping_issues', endpoint: SHIPPING_ENDPOINT, label: 'ดูออเดอร์ที่ต้องติดตาม' },
-  daily_shipped: { permission: 'report_enabled', action: 'report.daily_shipped', endpoint: SHIPPING_HISTORY_ENDPOINT + ' + ' + ORDER_TIMELINE_ENDPOINT, label: 'ดูรายงานจัดส่งรายวัน' },
+  daily_shipped: { permission: 'report_enabled', action: 'report.daily_shipped', endpoint: SHIPPING_HISTORY_ENDPOINT, label: 'ดูรายงานจัดส่งรายวัน' },
 };
 function active(group) { return !!(group?.active && group.bot_present && group.company_id); }
 async function answerCommand({ store, shipx, groupId, text, actor = null, question, classify = null, present = null, chat = null, actionPage = 0, escalate = false, requestId = null, quickReplyEnabled = false, shippingReports = null }) {

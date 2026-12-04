@@ -5,7 +5,7 @@ const { shipxAuth } = require('./shipx-auth');
 const { orderPage } = require('./order-page');
 const { stockOverview, stockMetrics } = require('./stock-report');
 const { ensureCompanyAccess, accessStatus, verifyMappedAccess } = require('./shipx-access');
-const { fetchOrderTimeline, fetchLatestShippingTransition, ORDER_TIMELINE_ENDPOINT } = require('./order-timeline');
+const { fetchOrderTimeline, ORDER_TIMELINE_ENDPOINT } = require('./order-timeline');
 const SEARCH_ENDPOINT = '/api/v2/Order/search';
 const COMPANY_ENDPOINT = '/api/v1/Company/GetListCompany';
 const VARIANT_ENDPOINT = '/api/v2/Product/variant';
@@ -396,19 +396,19 @@ class ShipXClient {
     await ensureCompanyAccess(this,companyId,cancel);
     const [date] = reportDates(1, now, offset);
     if(offset)now=new Date(date+'T23:59:59.999+07:00');
-    const summary = { date, basis: 'history_latest_transition', shopee: 0, lazada: 0, tiktok: 0, lineShopping: 0, express: 0, b2b: 0, b2bExpress: 0, other: 0, unknownType: 0, total: 0, orders: [] };
+    const summary = { date, basis: 'platform_history', shopee: 0, lazada: 0, tiktok: 0, lineShopping: 0, express: 0, b2b: 0, b2bExpress: 0, other: 0, unknownType: 0, total: 0, orders: [] };
     if (this.config.demo) {
       if (companyId !== 101) return summary;
       const channels = [...Array(120).fill('shopee'), ...Array(13).fill('lazada'), ...Array(215).fill('tiktok'), ...Array(3).fill('b2b'), 'b2bExpress'];
       return { ...summary, shopee: 120, lazada: 13, tiktok: 215, b2b: 4, b2bExpress: 1, total: channels.length,
-        orders: channels.map((channel, index) => ({ orderNo: `DEMO-${index + 1}`, channel, type: channel.startsWith('b2b') ? 'B2B' : 'B2C', shippedAt: now.toISOString() })) };
+        orders: channels.map((channel, index) => ({ orderNo: `DEMO-${index + 1}`, channel, type: channel.startsWith('b2b') ? 'B2B' : 'B2C' })) };
     }
 
     const deadline = AbortSignal.timeout(90000), stop = new AbortController();
     const signal = AbortSignal.any([deadline, stop.signal, ...(cancel ? [cancel] : [])]);
     try {
       const orders = await this.shippingCandidates(companyId, now, signal);
-      const results = await mapShippingHistory(orders, order => this.shippingCandidateResult(companyId, order, date, now, signal));
+      const results = await mapShippingHistory(orders, order => this.shippingCandidateResult(companyId, order, signal));
       summary.orders = results.filter(Boolean);
     } catch (error) {
       stop.abort();
@@ -454,20 +454,18 @@ class ShipXClient {
     }
     return [...orders.values()];
   }
-  async shippingCandidateResult(companyId, candidate, date, cutoff, signal) {
+  async shippingCandidateResult(companyId, candidate, signal) {
     if (candidate.companyId !== companyId) throw serviceError('ShipX', SHIPPING_HISTORY_ENDPOINT, 'order_company_not_verified');
     signal?.throwIfAborted();
     const { data: order } = await this.get(`/api/v2/Order/${candidate.orderId}/detail`, undefined, signal);
     if (order?.companyId !== companyId || order.orderId !== candidate.orderId || (order.expressDelivery != null && typeof order.expressDelivery !== 'boolean')) {
       throw serviceError('ShipX', SHIPPING_HISTORY_ENDPOINT, 'shipping_order_access_not_verified');
     }
-    const shippedAt = await fetchLatestShippingTransition(this, candidate.orderId, signal);
-    if (!shippedAt || bangkokDay.format(new Date(shippedAt)) !== date || Date.parse(shippedAt) > cutoff.getTime()) return null;
     const platform = candidate.scanPlatform === 'other' ? shippingChannel(order.shippingPlatform) : candidate.scanPlatform;
     const channel = order.orderType === 1 ? (order.expressDelivery ? 'b2bExpress' : 'b2b') :
       order.orderType !== 0 ? 'unknownType' : order.expressDelivery ? 'express' : platform;
     return { orderNo: orderDisplayNo(order), channel, ...(channel === 'express' ? { platform } : {}),
-      type: order.orderType === 1 ? 'B2B' : order.orderType === 0 ? 'B2C' : 'ยังไม่ระบุประเภท', shippedAt };
+      type: order.orderType === 1 ? 'B2B' : order.orderType === 0 ? 'B2C' : 'ยังไม่ระบุประเภท' };
   }
 
 }

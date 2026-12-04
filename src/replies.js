@@ -296,7 +296,7 @@ function dailyShippedReply(report, companyName, notificationTime, assetBase, url
   const detail = report.b2bExpress ? `ยอด B2B รวม Express ${fmt(report.b2bExpress)} ออเดอร์` : undefined;
   const sections = [{ rows, detail }, { rows: [['Total', fmt(report.total)]], emphasis: true }];
   const reply = card(`${assetBase ? '' : '🚚 '}สรุปงานที่จัดส่ง ${date}`, companyName, sections,
-    `${report.basis === 'history_latest_transition' ? 'อิงรายงานจัดส่งและการเข้าสถานะกำลังขนส่งล่าสุด' : 'นับออเดอร์ที่เปลี่ยนเป็นกำลังขนส่ง'}ในวันที่ ${date} ถึง ${notificationTime} น. (เวลาไทย) · ออเดอร์ละ 1 ครั้ง`,
+    `${['status_transition','history_latest_transition'].includes(report.basis) ? 'นับออเดอร์ที่เปลี่ยนเป็นกำลังขนส่ง' : 'นับออเดอร์ที่สแกนส่งออกครบทุกกล่องจากรายงานจัดส่ง'}ในวันที่ ${date} ถึง ${notificationTime} น. (เวลาไทย) · ออเดอร์ละ 1 ครั้ง`,
     `${companyName} · ${fmt(report.total)} ออเดอร์`, undefined, undefined, { logo: asset('delivery') });
   if (url && report.total) reply.message.contents.body.contents.push(text('ดูออเดอร์ที่จัดส่งแล้ว ›', {
     size: 'xs', color: accent, align: 'center', margin: 'sm',

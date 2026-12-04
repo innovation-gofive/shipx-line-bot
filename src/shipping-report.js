@@ -51,7 +51,8 @@ function renderShippedReport({ companyName, day, time, orders, basis }) {
     [{ name, rows: orders.filter(order => order.channel === key) }]).filter(group => group.rows.length);
   return `<header class="report-header"><h1>ออเดอร์ที่จัดส่งแล้ว</h1>
     <p class="company">${escape(companyName)}</p>
-    <p class="report-time">${transitions ? 'วันที่เปลี่ยนเป็นกำลังขนส่ง' : 'วันที่จัดส่ง'} ${escape(day.split('-').reverse().join('/'))} · ถึง ${escape(time)} น. (เวลาไทย)</p>
+    <p class="report-time">${transitions ? 'วันที่เปลี่ยนเป็นกำลังขนส่ง' : 'วันที่รายงานจัดส่ง'} ${escape(day.split('-').reverse().join('/'))} · ถึง ${escape(time)} น. (เวลาไทย)</p>
+    ${basis === 'platform_history' ? '<p class="report-time">อ้างอิงรายการสแกนส่งออกครบทุกกล่องจากรายงานจัดส่งของ ShipX</p>' : ''}
     ${transitions ? `<p class="report-time">${basis === 'history_latest_transition' ? 'คัดจากรายงานจัดส่ง โดยใช้วันที่เข้าสถานะกำลังขนส่งล่าสุด · ' : ''}วัน–เวลาขนส่งเข้ารับอ้างอิงเวลาใน Timeline ที่ ShipX บันทึกเปลี่ยนเป็น “กำลังขนส่ง”</p>` : ''}
     <p class="report-total"><strong>${number.format(orders.length)}</strong> ออเดอร์</p></header>
     ${channels.map(group => `<section class="order-group"><h2>${group.name}<span>${number.format(group.rows.length)} ออเดอร์</span></h2>
@@ -70,8 +71,8 @@ function renderShippingScan(companyName, view) {
   const { job, report, checked, ready, failed } = view;
   const time = new Intl.DateTimeFormat('en-GB', { timeZone: 'Asia/Bangkok', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(new Date(job.cutoff));
   if (ready) return renderShippingReport({ companyName, day: job.day, time, orders: { kind: 'shipped', basis: report.basis, items: report.orders } });
-  const phase = job.state === 'listing' ? `อ่านรายการออเดอร์แล้ว ${number.format(job.listed)} รายการ · ตรวจ Timeline แล้ว ${number.format(checked)} รายการ` : `ตรวจ Timeline แล้ว ${number.format(checked)} / ${number.format(job.listed)} ออเดอร์`;
-  return `<header class="report-header"><h1>${failed ? 'ยังรวบรวมรายงานไม่ครบ' : 'กำลังรวบรวมออเดอร์ที่เริ่มขนส่ง'}</h1>
+  const phase = job.state === 'listing' ? `อ่านรายการออเดอร์แล้ว ${number.format(job.listed)} รายการ · ตรวจรายละเอียดแล้ว ${number.format(checked)} รายการ` : `ตรวจรายละเอียดแล้ว ${number.format(checked)} / ${number.format(job.listed)} ออเดอร์`;
+  return `<header class="report-header"><h1>${failed ? 'ยังรวบรวมรายงานไม่ครบ' : 'กำลังรวบรวมรายงานจัดส่ง'}</h1>
     <p class="company">${escape(companyName)}</p><p class="report-time">${escape(job.day.split('-').reverse().join('/'))} · ข้อมูลถึง ${escape(time)} น. (เวลาไทย)</p>
     <p class="report-time">${escape(phase)}</p></header>
     <section class="order-group"><h2>${failed ? 'ตรวจข้อมูลจาก ShipX ไม่สำเร็จ' : 'รายการที่พบระหว่างตรวจสอบ'}</h2>

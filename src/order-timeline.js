@@ -50,36 +50,4 @@ async function fetchOrderTimeline(client, orderId, signal) {
   return (await fetchOrderEvents(client, orderId, signal)).map(({ statusCode, timestamp }) => ({ status: orderStatus(statusCode).label, timestamp }));
 }
 
-async function fetchLatestShippingTransition(client, orderId, signal) {
-  const endpoint = ORDER_TIMELINE_ENDPOINT.replace('{orderId}', String(orderId));
-  const error = reason => serviceError('ShipX', endpoint, reason);
-  const seen = new Set(); let latest = null, latestInstant = -Infinity;
-  // Read each candidate's complete history: ShipX may return events out of timestamp order,
-  // even with sortDirection=desc. A later page can contain a newer transit re-entry.
-  // Do not date-filter, since that re-entry can exclude the requested report day.
-  for (let pageNumber = 1; pageNumber <= 50; pageNumber++) {
-    signal?.throwIfAborted();
-    const json = await client.get(endpoint, { pageNumber, pageSize: 100, sortDirection: 'desc' }, signal);
-    if (json.data?.orderId !== orderId || !Array.isArray(json.data.timeline) || json.data.timeline.length > 100) throw error('order_history_not_verified');
-    for (const item of json.data.timeline) {
-      if (!Number.isSafeInteger(item?.eventId) || item.eventId < 1 || seen.has(item.eventId) || !Number.isSafeInteger(item.statusCode)) throw error('order_history_event_not_verified');
-      seen.add(item.eventId);
-      if (item.eventType === 'PACKED_STATUS_PRESERVED' || item.eventType === 'ORDER_CREATED' || item.previousStatusCode === item.statusCode) continue;
-      const timestamp = timelineTimestamp(item.timestamp);
-      if (!timestamp) {
-        if (item.statusCode !== 2005) continue;
-        throw Object.assign(error('shipping_transition_time_not_verified'), {
-          diagnostic: item.timestamp == null ? 'missing_timestamp' : typeof item.timestamp !== 'string' ? 'timestamp_not_string' : 'invalid_timestamp_format',
-        });
-      }
-      if (item.statusCode !== 2005) continue;
-      if (!Number.isSafeInteger(item.previousStatusCode)) throw error('shipping_transition_not_verified');
-      const instant = Date.parse(timestamp);
-      if (instant > latestInstant) { latest = timestamp; latestInstant = instant; }
-    }
-    if (json.data.timeline.length < 100) return latest;
-  }
-  throw error('order_history_scan_limit');
-}
-
-module.exports = { fetchOrderTimeline, fetchOrderEvents, fetchLatestShippingTransition, timelineTimestamp, ORDER_TIMELINE_ENDPOINT, TIMELINE_PAGE_SIZE, TIMELINE_MAX_PAGES };
+module.exports = { fetchOrderTimeline, fetchOrderEvents, timelineTimestamp, ORDER_TIMELINE_ENDPOINT, TIMELINE_PAGE_SIZE, TIMELINE_MAX_PAGES };

@@ -113,7 +113,7 @@ const toolsByType = {
   sales: ['get_sales_report', 'Read sales totals for the requested period.'],
   shipping: ['get_shipping_progress', 'Read orders scheduled for shipping on a date, calculate how many are due, packed, not yet packed, shipped, and percentage packed.'],
   shipping_issues: ['get_shipping_issues', 'Find scheduled-shipping orders that are not packed or have an issue and need attention before shipping.'],
-  daily_shipped: ['get_daily_shipped', 'Read the company shipping-report history for the requested Bangkok day, then count only its distinct orders whose latest real transition into in-transit status 2005 occurred on that day up to the report cutoff. Later delivery does not exclude an order; a later transit re-entry on another day does. Dates are bound locally.'],
+  daily_shipped: ['get_daily_shipped', 'Count distinct successful, non-cancelled full-box shipping scans in the company shipping-report history on the requested Bangkok day up to the cutoff. Use the report batch date, independent of order dates, current status and in-transit Timeline timestamps. Dates are bound locally.'],
   help: ['show_help', 'Use for unclear, unsupported, or unrelated questions.'],
 };
 function createClassifier(config, fetcher = fetch) {

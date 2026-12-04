@@ -1,5 +1,5 @@
 const { DatabaseSync } = require('node:sqlite');
-const { createHash, randomBytes } = require('node:crypto');
+const { createHash, randomBytes, randomUUID } = require('node:crypto');
 const { mkdirSync } = require('node:fs');
 const path = require('node:path');
 const { SupportDesk } = require('./support');
@@ -97,7 +97,16 @@ class Store {
           AND EXISTS(SELECT 1 FROM shipping_scans s WHERE s.mode='catalog' AND s.group_id=shipping_summary_notifications.group_id
             AND s.company_id=shipping_summary_notifications.company_id AND s.day=shipping_summary_notifications.day)`);
       }
-      this.db.exec("UPDATE shipping_scans SET notify_state='cancelled',state=CASE WHEN state IN ('listing','timelines') THEN 'cancelled' ELSE state END WHERE mode<>'history_latest'");
+      // Drop unsent payloads from the superseded Timeline calculation only once.
+      // Sent notifications and completed report links remain historical snapshots.
+      const superseded = this.db.prepare(`SELECT group_id,day FROM shipping_summary_notifications
+        WHERE state IN ('pending','failed') AND EXISTS(SELECT 1 FROM shipping_scans s
+          WHERE s.mode<>'platform_history' AND s.notify_state<>'cancelled' AND s.source='notification'
+            AND s.group_id=shipping_summary_notifications.group_id AND s.company_id=shipping_summary_notifications.company_id
+            AND s.day=shipping_summary_notifications.day)`).all();
+      const restartSummary = this.db.prepare("UPDATE shipping_summary_notifications SET payload=NULL,attempts=0,next_attempt=0,state='pending',retry_key=? WHERE group_id=? AND day=?");
+      for (const job of superseded) restartSummary.run(randomUUID(), job.group_id, job.day);
+      this.db.exec("UPDATE shipping_scans SET notify_state='cancelled',state=CASE WHEN state IN ('listing','timelines','details') THEN 'cancelled' ELSE state END WHERE mode<>'platform_history'");
     });
     // Use a single app replica with SQLite. Recover jobs after an interrupted restart.
     this.db.prepare("UPDATE jobs SET state='pending' WHERE state='processing'").run();
@@ -276,7 +285,7 @@ class Store {
       const expiryDay = localDay.format(table === 'shipping_summary_notifications' ? now - 15 * 60000 : now);
       if (table === 'shipping_summary_notifications') this.db.prepare(`UPDATE ${table} SET payload=NULL,state='expired' WHERE state='pending' AND day < ?
         AND NOT EXISTS(SELECT 1 FROM shipping_scans s WHERE s.group_id=${table}.group_id AND s.company_id=${table}.company_id
-          AND s.day=${table}.day AND s.source='notification' AND s.state IN ('listing','timelines','ready') AND s.expires_at>?)`).run(expiryDay, now);
+          AND s.day=${table}.day AND s.source='notification' AND s.state IN ('listing','details','ready') AND s.expires_at>?)`).run(expiryDay, now);
       else this.db.prepare(`UPDATE ${table} SET payload=NULL,state='expired' WHERE state='pending' AND day < ?`).run(expiryDay);
       this.db.prepare(`DELETE FROM ${table} WHERE day < ?`).run(retentionDay);
     }

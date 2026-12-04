@@ -17,12 +17,12 @@ class ShippingScanQueue {
   }
   request(group, cutoff, source = 'reply', notify = false, actor = null, question = null) {
     const [day] = reportDates(1, cutoff), now = this.clock().getTime(), iso = cutoff.toISOString();
-    let job = this.store.db.prepare(`SELECT * FROM shipping_scans WHERE mode='history_latest' AND group_id=? AND company_id=? AND revision=? AND day=? AND source=?
-      AND expires_at>? AND (state IN ('listing','timelines') OR (state IN ('ready','failed') AND (state='ready' OR source='notification') AND substr(cutoff,1,16)=?)) ORDER BY id DESC LIMIT 1`)
+    let job = this.store.db.prepare(`SELECT * FROM shipping_scans WHERE mode='platform_history' AND group_id=? AND company_id=? AND revision=? AND day=? AND source=?
+      AND expires_at>? AND (state IN ('listing','details') OR (state IN ('ready','failed') AND (state='ready' OR source='notification') AND substr(cutoff,1,16)=?)) ORDER BY id DESC LIMIT 1`)
       .get(group.id, group.company_id, group.revision, day, source, now, iso.slice(0, 16));
     if (!job) {
       const result = this.store.db.prepare(`INSERT INTO shipping_scans(group_id,company_id,revision,day,cutoff,source,notify,retry_key,actor,question,created_at,expires_at,mode)
-        VALUES(?,?,?,?,?,?,?,?,?,?,?,?,'history_latest')`).run(group.id, group.company_id, group.revision, day, iso, source, Number(notify), randomUUID(), actor,
+        VALUES(?,?,?,?,?,?,?,?,?,?,?,?,'platform_history')`).run(group.id, group.company_id, group.revision, day, iso, source, Number(notify), randomUUID(), actor,
           question ? String(question).slice(0, 450).toWellFormed() : null, now, now + 86400000);
       job = this.get(Number(result.lastInsertRowid));
       this.audit(job, 'processing');
@@ -47,7 +47,7 @@ class ShippingScanQueue {
     if (!job || !this.allowed(job) || job.state === 'cancelled') return null;
     const items = this.store.db.prepare('SELECT result FROM shipping_scan_orders WHERE scan_id=? AND result IS NOT NULL ORDER BY order_id').all(job.id).map(row => JSON.parse(row.result));
     const checked = this.store.db.prepare("SELECT COUNT(*) AS n FROM shipping_scan_orders WHERE scan_id=? AND state='done'").get(job.id).n;
-    const report = { date: job.day, basis: job.mode === 'history_latest' ? 'history_latest_transition' : 'status_transition', shopee: 0, lazada: 0, tiktok: 0, lineShopping: 0, express: 0, b2b: 0,
+    const report = { date: job.day, basis: job.mode === 'platform_history' ? 'platform_history' : job.mode === 'history_latest' ? 'history_latest_transition' : 'status_transition', shopee: 0, lazada: 0, tiktok: 0, lineShopping: 0, express: 0, b2b: 0,
       b2bExpress: 0, other: 0, unknownType: 0, total: items.length, orders: items };
     for (const item of items) report[item.channel]++;
     report.b2b += report.b2bExpress;
@@ -72,14 +72,14 @@ class ShippingScanQueue {
         for (const order of candidates) {
           insert.run(job.id, order.orderId, JSON.stringify(order));
         }
-        this.store.db.prepare("UPDATE shipping_scans SET total=?,listed=?,state='timelines',attempts=0,error=NULL,next_attempt=? WHERE id=?")
+        this.store.db.prepare("UPDATE shipping_scans SET total=?,listed=?,state='details',attempts=0,error=NULL,next_attempt=? WHERE id=?")
           .run(candidates.length, candidates.length, this.clock().getTime() + 200, job.id);
       });
     } else {
       const candidates = this.store.db.prepare("SELECT * FROM shipping_scan_orders WHERE scan_id=? AND state='pending' ORDER BY order_id DESC LIMIT 8").all(job.id);
       const results = await Promise.allSettled(candidates.map(async row => {
         const orderSignal = AbortSignal.any([this.stopSignal.signal, AbortSignal.timeout(15000), ...(budgetSignal ? [budgetSignal] : [])]);
-        const result = await this.shipx.shippingCandidateResult(job.company_id, JSON.parse(row.metadata), job.day, new Date(job.cutoff), orderSignal);
+        const result = await this.shipx.shippingCandidateResult(job.company_id, JSON.parse(row.metadata), orderSignal);
         if (!this.allowed(job) || this.stopping) return;
         this.store.db.prepare("UPDATE shipping_scan_orders SET state='done',result=? WHERE scan_id=? AND order_id=?")
           .run(result ? JSON.stringify(result) : null, job.id, row.order_id);
@@ -87,7 +87,7 @@ class ShippingScanQueue {
       const failure = results.find(item => item.status === 'rejected'); if (failure) throw failure.reason;
       if (!this.allowed(job) || this.stopping) return;
       const pending = this.store.db.prepare("SELECT COUNT(*) AS n FROM shipping_scan_orders WHERE scan_id=? AND state='pending'").get(job.id).n;
-      const state = pending ? 'timelines' : 'ready';
+      const state = pending ? 'details' : 'ready';
       this.store.db.prepare('UPDATE shipping_scans SET state=?,attempts=0,error=NULL,next_attempt=? WHERE id=?')
         .run(state, this.clock().getTime() + 200, job.id);
       if (state === 'ready') this.audit(job, 'success');
@@ -108,7 +108,7 @@ class ShippingScanQueue {
     this.current = (async () => {
       try {
         let current = this.get(job.id);
-        while (!this.stopping && this.allowed(current) && ['listing','timelines'].includes(current.state) && Date.now() - started < budgetMs) {
+        while (!this.stopping && this.allowed(current) && ['listing','details'].includes(current.state) && Date.now() - started < budgetMs) {
           await this.step(current, budget);
           current = this.get(job.id);
         }
@@ -122,7 +122,7 @@ class ShippingScanQueue {
     this.store.db.prepare("UPDATE shipping_scans SET notify=0,notify_state='cancelled' WHERE id=? AND source='reply'").run(job.id);
   }
   async flush() {
-    const job = this.store.db.prepare(`SELECT * FROM shipping_scans WHERE mode='history_latest' AND state IN ('ready','failed') AND notify=1 AND notify_state='pending'
+    const job = this.store.db.prepare(`SELECT * FROM shipping_scans WHERE mode='platform_history' AND state IN ('ready','failed') AND notify=1 AND notify_state='pending'
       AND notify_next<=? ORDER BY id LIMIT 1`).get(this.clock().getTime());
     if (!job) return;
     if (!this.allowed(job)) { this.store.db.prepare("UPDATE shipping_scans SET notify_state='cancelled' WHERE id=?").run(job.id); return; }
@@ -154,7 +154,7 @@ class ShippingScanQueue {
     if (this.running || this.stopping) return;
     this.running = true;
     try {
-      const job = this.store.db.prepare("SELECT * FROM shipping_scans WHERE mode='history_latest' AND state IN ('listing','timelines') AND next_attempt<=? ORDER BY next_attempt,id LIMIT 1").get(this.clock().getTime());
+      const job = this.store.db.prepare("SELECT * FROM shipping_scans WHERE mode='platform_history' AND state IN ('listing','details') AND next_attempt<=? ORDER BY next_attempt,id LIMIT 1").get(this.clock().getTime());
       if (job) {
         if (!this.allowed(job)) this.store.db.prepare("UPDATE shipping_scans SET state='cancelled' WHERE id=?").run(job.id);
         else try { await this.step(job); } catch (error) { this.recordError(this.get(job.id), error); }
