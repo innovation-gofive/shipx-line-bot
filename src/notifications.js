@@ -27,7 +27,7 @@ function notificationRun(now, scheduledTime, canCrossMidnight) {
   return { day, cutoff: new Date(`${day}T${scheduledTime}:00+07:00`) };
 }
 
-function createNotifications({ config, store, shipx, line, tokens = null, clock = () => new Date(), present = createPresenter(config) }) {
+function createNotifications({ config, store, shipx, line, shippingReports = null, tokens = null, clock = () => new Date(), present = createPresenter(config) }) {
   let running = false, stopping = false, timer, current;
   const stopSignal = new AbortController();
   const kinds = config.shippingDateIsDueDate ? [pendingAlert, dailySummary, stockAlert] : [dailySummary, stockAlert];
@@ -55,6 +55,7 @@ function createNotifications({ config, store, shipx, line, tokens = null, clock 
     const savePayload = payload => store.db.prepare(`UPDATE ${table} SET payload=? WHERE group_id=? AND day=?`)
       .run(JSON.stringify(payload), group.id, day);
     if (!matches()) { finish('cancelled'); return; }
+    if (isSummary && shippingReports && now.getTime() - cutoff.getTime() >= 86400000) { finish('expired'); return; }
     try {
       store.db.prepare(`UPDATE ${table} SET attempts=attempts+1,next_attempt=? WHERE group_id=? AND day=?`)
         .run(now.getTime() + 60000 * (2 ** job.attempts), group.id, day);
@@ -69,8 +70,9 @@ function createNotifications({ config, store, shipx, line, tokens = null, clock 
           const reply = stockOverviewReply(report, true, group.company_name || group.name, 0, stockReportLink(store, group, report, config.origin, clock().getTime()));
           savePayload(addCompanyHeader(addChoices(reply, store, group, ['stock'], true), group.company_name).message);
         } else if (isSummary) {
+          const prepared = shippingReports ? shippingReports.scheduled(group, cutoff) : null;
           const [shipped, due] = await Promise.allSettled([
-            shipx.dailyShippedOrders(job.company_id, cutoff, stopSignal.signal),
+            prepared || shipx.dailyShippedOrders(job.company_id, cutoff, stopSignal.signal),
             config.shippingDateIsDueDate ? shipx.shippingFollowUp(job.company_id, cutoff, stopSignal.signal) : null,
           ]);
           if (!matches()) { finish('cancelled'); return; }
@@ -125,7 +127,8 @@ function createNotifications({ config, store, shipx, line, tokens = null, clock 
       for (let index = payload.next || 0; index < batches.length; index++) {
         if (stopping) return;
         if (!matches()) { finish('cancelled'); return; }
-        if (notificationRun(clock(), scheduledTime, isSummary)?.day !== day) { finish('expired'); audit('expired'); return; }
+        const backgroundWindow = isSummary && shippingReports && clock().getTime() >= cutoff.getTime() && clock().getTime() - cutoff.getTime() < 86400000;
+        if (!backgroundWindow && notificationRun(clock(), scheduledTime, isSummary)?.day !== day) { finish('expired'); audit('expired'); return; }
         const batch = batches[index];
         await line.push(group.id, batch.messages, batch.key);
         if (index + 1 < batches.length) savePayload({ batches, next: index + 1 });
@@ -133,6 +136,12 @@ function createNotifications({ config, store, shipx, line, tokens = null, clock 
       finish('sent');
       audit('sent', '/v2/bot/message/push');
     } catch (error) {
+      if (error.code === 'shipping_scan_pending') {
+        store.db.prepare(`UPDATE ${table} SET attempts=MAX(0,attempts-1),next_attempt=? WHERE group_id=? AND day=?`)
+          .run(now.getTime() + 5000, group.id, day);
+        if (!job.next_attempt) audit('processing', SHIPPING_ENDPOINT);
+        return;
+      }
       if (stopping && (isSummary || kind === stockAlert) && stopSignal.signal.aborted && error.name === 'AbortError') {
         store.db.prepare(`UPDATE ${table} SET attempts=attempts-1,next_attempt=0 WHERE group_id=? AND day=?`).run(group.id, day);
         return;
@@ -158,7 +167,11 @@ function createNotifications({ config, store, shipx, line, tokens = null, clock 
           const group = store.group(id);
           if (!permitted(group, kind)) continue;
           const now = clock();
-          const scheduled = notificationRun(now, group[kind.time], kind === dailySummary);
+          const queued = kind === dailySummary && shippingReports ? store.db.prepare(`SELECT day FROM shipping_summary_notifications
+            WHERE group_id=? AND company_id=? AND state='pending' AND day>=? ORDER BY day LIMIT 1`)
+            .get(id, group.company_id, reportDates(1, new Date(now.getTime() - 86400000))[0]) : null;
+          const scheduled = notificationRun(now, group[kind.time], kind === dailySummary) ||
+            (queued ? { day: queued.day, cutoff: new Date(`${queued.day}T${group[kind.time]}:00+07:00`) } : null);
           if (scheduled) await run(group, kind, now, scheduled);
         }
       })]);

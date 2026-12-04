@@ -13,7 +13,8 @@ const { failureReason } = require('./service-error');
 const { auditWorkbook } = require('./audit-export');
 const { tokenSettings } = require('./shipx-token');
 const { choiceByKey } = require('./menus');
-const { shippingReportPage, renderShippingReport } = require('./shipping-report');
+const { shippingReportPage, renderShippingReport, renderShippingScan } = require('./shipping-report');
+const { ShippingScanQueue } = require('./shipping-scan');
 const { stockReportPage } = require('./stock-page');
 const { stockCoverage } = require('./stock-report');
 const { DEFAULT_NOTIFICATION_TIME, DEFAULT_SHIPPING_SUMMARY_TIME, NOTIFICATION_TIME_ZONE } = require('./notification-time');
@@ -40,8 +41,10 @@ function limiter(max, windowMs) {
 async function createApp({ config, store, shipx, line, tokens = null }) {
   const app = express(), salt = randomBytes(32), passwordKey = await deriveKey(config.adminPassword, salt, 64);
   const classify = createClassifier(config), present = createPresenter(config);
-  const worker = createWorker({ config, store, shipx, line, classify, present });
-  const notifications = createNotifications({ config, store, shipx, line, present, tokens });
+  const shippingReports = !config.demo && typeof shipx.shippingHistoryPage === 'function' && typeof shipx.shippingOrderTransition === 'function'
+    ? new ShippingScanQueue({ config, store, shipx, line }) : null;
+  const worker = createWorker({ config, store, shipx, line, classify, present, shippingReports });
+  const notifications = createNotifications({ config, store, shipx, line, present, tokens, shippingReports });
   store.support.importHistory(config.adminUsername);
   store.db.exec('DELETE FROM sessions');
   app.disable('x-powered-by');
@@ -64,7 +67,14 @@ async function createApp({ config, store, shipx, line, tokens = null }) {
   app.post('/shipping-orders', limiter(120, 60000), (req, res) => {
     const token = /^Bearer ([a-f0-9]{64})$/.exec(req.get('authorization') || '')?.[1];
     const report = token && store.shippingReport(token);
-    if (!report || (!config.shippingDateIsDueDate && report.orders.kind !== 'shipped')) return res.sendStatus(404);
+    if (!report || (!config.shippingDateIsDueDate && !['shipped','shipped_scan'].includes(report.orders.kind))) return res.sendStatus(404);
+    if (report.orders.kind === 'shipped_scan') {
+      const job = shippingReports?.get(report.orders.scanId);
+      if (!job || job.group_id !== report.groupId || job.company_id !== report.companyId || job.revision !== report.orders.revision) return res.sendStatus(404);
+      const view = shippingReports.view(job); if (!view) return res.sendStatus(404);
+      if (!view.ready && !view.failed) res.status(202).set('Retry-After', '5');
+      return res.type('html').send(renderShippingScan(report.companyName, view));
+    }
     res.type('html').send(renderShippingReport(report));
   });
   app.use('/stock-details', (req, res, next) => {
@@ -267,7 +277,7 @@ async function createApp({ config, store, shipx, line, tokens = null }) {
   app.post(['/api/admin/test-command', '/api/admin/test-order'], limiter(20, 60000), async (req, res) => {
     const b = req.body || {};
     if (Object.keys(b).some(k => !['groupId', 'text'].includes(k)) || !GROUP_ID.test(b.groupId || '') || typeof b.text !== 'string' || b.text.length > 250) throw fail('เลือกกลุ่มและใส่คำสั่งให้ถูกต้อง');
-    const result = await answerCommand({ store, shipx, groupId: b.groupId, text: b.text, actor: config.adminUsername, classify, present });
+    const result = await answerCommand({ store, shipx, shippingReports, groupId: b.groupId, text: b.text, actor: config.adminUsername, classify, present });
     res.json({ reply: result.text, message: result.message || null });
   });
   app.post('/api/admin/test-action', limiter(20, 60000), async (req, res) => {
@@ -275,7 +285,7 @@ async function createApp({ config, store, shipx, line, tokens = null }) {
     if (Object.keys(b).some(k => !['groupId', 'data'].includes(k)) || !GROUP_ID.test(b.groupId || '') || typeof b.data !== 'string') throw fail('เลือกกลุ่มให้ถูกต้อง');
     const choice = choiceByKey(store.botAction(b.data, b.groupId));
     if (!choice) throw fail('ปุ่มหมดอายุหรือสิทธิ์เปลี่ยนแล้ว กรุณาพิมพ์ help ใหม่');
-    const result = await answerCommand({ store, shipx, groupId: b.groupId, text: choice.command, actionPage: choice.page, question: `[กดการ์ด] ${choice.label}`, actor: config.adminUsername, classify, present });
+    const result = await answerCommand({ store, shipx, shippingReports, groupId: b.groupId, text: choice.command, actionPage: choice.page, question: `[กดการ์ด] ${choice.label}`, actor: config.adminUsername, classify, present });
     res.json({ reply: result.text, message: result.message || null });
   });
   app.use('/api', (req, res) => res.status(404).json({ error: 'ไม่พบ API นี้' }));
@@ -290,8 +300,8 @@ async function createApp({ config, store, shipx, line, tokens = null }) {
   const cleanup = setInterval(() => store.cleanup(), 3600000);
   cleanup.unref();
   const originalStop = worker.stop, originalStart = worker.start;
-  worker.start = () => { originalStart(); notifications.start(); };
-  worker.stop = async () => { clearInterval(cleanup); await Promise.all([originalStop(), notifications.stop()]); };
-  return { app, worker };
+  worker.start = () => { originalStart(); notifications.start(); shippingReports?.start(); };
+  worker.stop = async () => { clearInterval(cleanup); await Promise.all([originalStop(), notifications.stop(), shippingReports?.stop()]); };
+  return { app, worker, shippingReports };
 }
 module.exports = { createApp };

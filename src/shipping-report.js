@@ -66,6 +66,20 @@ function shippedReportLink(store, group, report, time, origin, now = Date.now(),
   return link.href;
 }
 
+function renderShippingScan(companyName, view) {
+  const { job, report, checked, ready, failed } = view;
+  const time = new Intl.DateTimeFormat('en-GB', { timeZone: 'Asia/Bangkok', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(new Date(job.cutoff));
+  if (ready) return renderShippingReport({ companyName, day: job.day, time, orders: { kind: 'shipped', basis: report.basis, items: report.orders } });
+  const phase = job.state === 'listing' ? `อ่านรายการออเดอร์แล้ว ${number.format(job.listed)} รายการ · ตรวจ Timeline แล้ว ${number.format(checked)} รายการ` : `ตรวจ Timeline แล้ว ${number.format(checked)} / ${number.format(job.listed)} ออเดอร์`;
+  return `<header class="report-header"><h1>${failed ? 'ยังรวบรวมรายงานไม่ครบ' : 'กำลังรวบรวมออเดอร์ที่เริ่มขนส่ง'}</h1>
+    <p class="company">${escape(companyName)}</p><p class="report-time">${escape(job.day.split('-').reverse().join('/'))} · ข้อมูลถึง ${escape(time)} น. (เวลาไทย)</p>
+    <p class="report-time">${escape(phase)}</p></header>
+    <section class="order-group"><h2>${failed ? 'ตรวจข้อมูลจาก ShipX ไม่สำเร็จ' : 'รายการที่พบระหว่างตรวจสอบ'}</h2>
+    <p>${failed ? 'ยังไม่แสดงยอดรวม กรุณาลองถาม Shiny ใหม่หรือติดต่อแอดมิน' : 'หน้านี้อัปเดตอัตโนมัติ ยังตรวจไม่ครบจึงยังไม่ใช่ยอดรวมสุดท้าย'}</p>
+    ${report.orders.length ? `<p>พบแล้ว ${number.format(report.orders.length)} ออเดอร์</p><ul>${report.orders.slice(0, 20).map(order => `<li>${escape(order.orderNo)}</li>`).join('')}</ul>` : '<p>กำลังอ่านข้อมูล กรุณารอสักครู่</p>'}
+    ${report.orders.length > 20 ? '<p>แสดงตัวอย่าง 20 รายการ รายการทั้งหมดจะแสดงเมื่อรวบรวมครบ</p>' : ''}</section>`;
+}
+
 function shippingIssuesLink(store, group, report, time, origin, now = Date.now(), source = 'reply') {
   const items = report.followUp, expected = report.toPack + report.unknown;
   if (!expected || !origin || !items || !['b2c', 'b2b', 'unknown'].every(key => Array.isArray(items[key])) ||
@@ -96,4 +110,4 @@ function shippingReportPage(preview) {
 </html>`;
 }
 
-module.exports = { shippingOrderSections, renderShippingReport, shippingReportPage, shippedReportLink, shippingIssuesLink, shippingPlatforms, expressPlatform };
+module.exports = { shippingOrderSections, renderShippingReport, renderShippingScan, shippingReportPage, shippedReportLink, shippingIssuesLink, shippingPlatforms, expressPlatform };

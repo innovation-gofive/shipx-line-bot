@@ -41,6 +41,22 @@ class Store {
         token_hash TEXT PRIMARY KEY, group_id TEXT NOT NULL REFERENCES groups(id), company_id INTEGER NOT NULL,
         day TEXT NOT NULL, time TEXT NOT NULL, orders TEXT NOT NULL, expires_at INTEGER NOT NULL
       );
+      CREATE TABLE IF NOT EXISTS shipping_scans (
+        id INTEGER PRIMARY KEY AUTOINCREMENT, group_id TEXT NOT NULL REFERENCES groups(id), company_id INTEGER NOT NULL,
+        revision INTEGER NOT NULL, day TEXT NOT NULL, cutoff TEXT NOT NULL, source TEXT NOT NULL,
+        state TEXT NOT NULL DEFAULT 'listing', page INTEGER NOT NULL DEFAULT 1, total INTEGER, listed INTEGER NOT NULL DEFAULT 0,
+        attempts INTEGER NOT NULL DEFAULT 0, next_attempt INTEGER NOT NULL DEFAULT 0, error TEXT,
+        notify INTEGER NOT NULL DEFAULT 0, notify_state TEXT NOT NULL DEFAULT 'pending', notify_attempts INTEGER NOT NULL DEFAULT 0,
+        notify_next INTEGER NOT NULL DEFAULT 0, retry_key TEXT NOT NULL, payload TEXT, actor TEXT, question TEXT,
+        created_at INTEGER NOT NULL, expires_at INTEGER NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS shipping_scans_pending ON shipping_scans(state,next_attempt);
+      CREATE INDEX IF NOT EXISTS shipping_scans_group ON shipping_scans(group_id,day,revision);
+      CREATE TABLE IF NOT EXISTS shipping_scan_orders (
+        scan_id INTEGER NOT NULL REFERENCES shipping_scans(id) ON DELETE CASCADE, order_id INTEGER NOT NULL,
+        metadata TEXT NOT NULL, state TEXT NOT NULL DEFAULT 'pending', result TEXT,
+        PRIMARY KEY(scan_id,order_id)
+      );
       CREATE TABLE IF NOT EXISTS stock_reports (
         token_hash TEXT PRIMARY KEY, group_id TEXT NOT NULL REFERENCES groups(id), company_id INTEGER NOT NULL,
         report TEXT NOT NULL, expires_at INTEGER NOT NULL
@@ -208,7 +224,7 @@ class Store {
     return token;
   }
   shippingReport(token, now = Date.now()) {
-    const row = this.db.prepare(`SELECT r.day, r.time, r.orders, g.shipping_summary_enabled AS summaryEnabled, g.alerts_enabled AS alertsEnabled, COALESCE(c.name, g.name) AS companyName
+    const row = this.db.prepare(`SELECT r.day, r.time, r.orders, r.group_id AS groupId, r.company_id AS companyId, g.shipping_summary_enabled AS summaryEnabled, g.alerts_enabled AS alertsEnabled, COALESCE(c.name, g.name) AS companyName
       FROM shipping_reports r JOIN groups g ON g.id = r.group_id AND g.company_id = r.company_id
       LEFT JOIN companies c ON c.id = r.company_id
       WHERE r.token_hash = ? AND r.expires_at > ? AND g.active = 1 AND g.bot_present = 1
@@ -217,8 +233,8 @@ class Store {
     const orders = JSON.parse(row.orders);
     if (orders.kind === 'issues') {
       if (orders.source !== 'reply' && !(orders.source === 'notification' && row.alertsEnabled)) return null;
-    } else if (!row.summaryEnabled && !(orders.kind === 'shipped' && orders.source === 'reply')) return null;
-    return { day: row.day, time: row.time, companyName: row.companyName, orders };
+    } else if (!row.summaryEnabled && !(['shipped', 'shipped_scan'].includes(orders.kind) && orders.source === 'reply')) return null;
+    return { day: row.day, time: row.time, companyName: row.companyName, groupId: row.groupId, companyId: row.companyId, orders };
   }
   saveStockReport(group, report, now = Date.now()) {
     const token = randomBytes(32).toString('hex');
@@ -241,6 +257,7 @@ class Store {
     this.db.prepare('DELETE FROM audit WHERE at<?').run(now - 90 * 86400000);
     this.db.prepare('DELETE FROM user_profiles WHERE updated_at<?').run(now - 90 * 86400000);
     this.db.prepare('DELETE FROM shipping_reports WHERE expires_at<=?').run(now);
+    this.db.prepare('DELETE FROM shipping_scans WHERE expires_at<=?').run(now);
     this.db.prepare('DELETE FROM stock_reports WHERE expires_at<=?').run(now);
     this.db.prepare('DELETE FROM bot_actions WHERE expires_at<=?').run(now);
     this.db.prepare("DELETE FROM admin_alert_jobs WHERE state!='pending' AND created_at<?").run(now - 90 * 86400000);
@@ -249,7 +266,10 @@ class Store {
     const retentionDay = new Date(now - 8 * 86400000).toISOString().slice(0,10);
     for (const table of notificationTables) {
       const expiryDay = localDay.format(table === 'shipping_summary_notifications' ? now - 15 * 60000 : now);
-      this.db.prepare(`UPDATE ${table} SET payload=NULL,state='expired' WHERE state='pending' AND day < ?`).run(expiryDay);
+      if (table === 'shipping_summary_notifications') this.db.prepare(`UPDATE ${table} SET payload=NULL,state='expired' WHERE state='pending' AND day < ?
+        AND NOT EXISTS(SELECT 1 FROM shipping_scans s WHERE s.group_id=${table}.group_id AND s.company_id=${table}.company_id
+          AND s.day=${table}.day AND s.source='notification' AND s.state IN ('listing','timelines','ready') AND s.expires_at>?)`).run(expiryDay, now);
+      else this.db.prepare(`UPDATE ${table} SET payload=NULL,state='expired' WHERE state='pending' AND day < ?`).run(expiryDay);
       this.db.prepare(`DELETE FROM ${table} WHERE day < ?`).run(retentionDay);
     }
   }

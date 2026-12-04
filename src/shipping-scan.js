@@ -1,0 +1,155 @@
+const { randomUUID } = require('node:crypto');
+const { serviceError, failureReason } = require('./service-error');
+const { reportDates, SHIPPING_ENDPOINT } = require('./shipx');
+const { dailyShippedReply, pendingShippingReply, handoffReply, addCompanyHeader } = require('./replies');
+const time = new Intl.DateTimeFormat('en-GB', { timeZone: 'Asia/Bangkok', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
+const transient = error => ['timeout', 'connection_error'].includes(error.reason) || ['TimeoutError', 'AbortError'].includes(error.name) || error.statusCode === 429 || error.statusCode >= 500;
+
+class ShippingScanQueue {
+  constructor({ store, shipx, line, config, clock = () => new Date() }) {
+    Object.assign(this, { store, shipx, line, config, clock });
+    this.stopSignal = new AbortController(); this.running = false; this.stopping = false;
+  }
+  allowed(job) {
+    const group = this.store.group(job.group_id);
+    return group?.active && group.bot_present && group.report_enabled && group.company_id === job.company_id &&
+      group.revision === job.revision && job.expires_at > this.clock().getTime() && (job.source === 'reply' || group.shipping_summary_enabled);
+  }
+  request(group, cutoff, source = 'reply', notify = false, actor = null, question = null) {
+    const [day] = reportDates(1, cutoff), now = this.clock().getTime(), iso = cutoff.toISOString();
+    let job = this.store.db.prepare(`SELECT * FROM shipping_scans WHERE group_id=? AND company_id=? AND revision=? AND day=? AND source=?
+      AND expires_at>? AND (state IN ('listing','timelines') OR (state IN ('ready','failed') AND (state='ready' OR source='notification') AND substr(cutoff,1,16)=?)) ORDER BY id DESC LIMIT 1`)
+      .get(group.id, group.company_id, group.revision, day, source, now, iso.slice(0, 16));
+    if (!job) {
+      const result = this.store.db.prepare(`INSERT INTO shipping_scans(group_id,company_id,revision,day,cutoff,source,notify,retry_key,actor,question,created_at,expires_at)
+        VALUES(?,?,?,?,?,?,?,?,?,?,?,?)`).run(group.id, group.company_id, group.revision, day, iso, source, Number(notify), randomUUID(), actor,
+          question ? String(question).slice(0, 450).toWellFormed() : null, now, now + 86400000);
+      job = this.get(Number(result.lastInsertRowid));
+      this.audit(job, 'processing');
+    } else if (notify && !job.notify && job.state !== 'ready') {
+      this.store.db.prepare('UPDATE shipping_scans SET notify=1,actor=?,question=? WHERE id=?').run(actor, question ? String(question).slice(0, 450).toWellFormed() : job.question, job.id); job.notify = 1;
+    }
+    if (!this.allowed(job)) throw serviceError('ShipX', SHIPPING_ENDPOINT, 'shipping_scan_access_changed');
+    return job;
+  }
+  get(id) { return this.store.db.prepare('SELECT * FROM shipping_scans WHERE id=?').get(id); }
+  audit(job, outcome, detail, endpoint = SHIPPING_ENDPOINT) {
+    this.store.audit({ groupId: job.group_id, companyId: job.company_id, actor: job.actor || 'System', action: 'report.daily_shipped',
+      outcome, reference: `SCAN-${job.id}`, endpoint, detail, question: job.question });
+  }
+  link(job) {
+    const url = new URL('/shipping-orders', this.config.origin);
+    url.hash = this.store.saveShippingReport(this.store.group(job.group_id), job.day, time.format(new Date(job.cutoff)),
+      { kind: 'shipped_scan', source: job.source, scanId: job.id, revision: job.revision }, this.clock().getTime());
+    return url.href;
+  }
+  view(job) {
+    if (!job || !this.allowed(job) || job.state === 'cancelled') return null;
+    const items = this.store.db.prepare('SELECT result FROM shipping_scan_orders WHERE scan_id=? AND result IS NOT NULL ORDER BY order_id').all(job.id).map(row => JSON.parse(row.result));
+    const checked = this.store.db.prepare("SELECT COUNT(*) AS n FROM shipping_scan_orders WHERE scan_id=? AND state='done'").get(job.id).n;
+    const report = { date: job.day, basis: 'status_transition', shopee: 0, lazada: 0, tiktok: 0, lineShopping: 0, express: 0, b2b: 0,
+      b2bExpress: 0, other: 0, unknownType: 0, total: items.length, orders: items };
+    for (const item of items) report[item.channel]++;
+    report.b2b += report.b2bExpress;
+    return { job, report, checked, ready: job.state === 'ready', failed: job.state === 'failed' };
+  }
+  pending(job) {
+    return pendingShippingReply(job.day, time.format(new Date(job.cutoff)), this.link(job), !!job.notify);
+  }
+  scheduled(group, cutoff) {
+    const job = this.request(group, cutoff, 'notification');
+    if (job.state === 'failed') throw Object.assign(serviceError('ShipX', SHIPPING_ENDPOINT, 'shipping_scan_failed'), { retryable: false });
+    if (job.state !== 'ready') throw Object.assign(new Error('Shipping report is processing'), { code: 'shipping_scan_pending' });
+    return this.view(job).report;
+  }
+  async step(job) {
+    const signal = AbortSignal.any([this.stopSignal.signal, AbortSignal.timeout(30000)]);
+    const candidates = this.store.db.prepare("SELECT * FROM shipping_scan_orders WHERE scan_id=? AND state='pending' ORDER BY order_id DESC LIMIT 4").all(job.id);
+    if (job.state === 'listing' && !candidates.length) {
+      if (job.page > 2000) throw serviceError('ShipX', SHIPPING_ENDPOINT, 'order_complete_scan_limit');
+      const page = await this.shipx.shippingHistoryPage(job.company_id, job.page, 25, signal);
+      if (!this.allowed(job) || this.stopping) return;
+      if (job.total !== null && page.totalCount != null && job.total !== page.totalCount) throw serviceError('ShipX', SHIPPING_ENDPOINT, 'order_count_changed_during_pagination');
+      const total = page.totalCount ?? job.total, listed = job.listed + page.rows.length;
+      if ((!page.rows.length && page.hasMore) || (!page.hasMore && total !== null && total !== listed)) throw serviceError('ShipX', SHIPPING_ENDPOINT, 'incomplete_order_list');
+      this.store.transaction(() => {
+        const insert = this.store.db.prepare('INSERT INTO shipping_scan_orders(scan_id,order_id,metadata) VALUES(?,?,?)');
+        for (const order of page.rows) {
+          if (this.store.db.prepare('SELECT 1 FROM shipping_scan_orders WHERE scan_id=? AND order_id=?').get(job.id, order.orderId)) throw serviceError('ShipX', SHIPPING_ENDPOINT, 'order_identity_not_verified');
+          insert.run(job.id, order.orderId, JSON.stringify(order));
+        }
+        this.store.db.prepare('UPDATE shipping_scans SET page=page+1,total=?,listed=?,state=?,attempts=0,error=NULL,next_attempt=? WHERE id=?')
+          .run(total, listed, page.hasMore ? 'listing' : 'timelines', this.clock().getTime() + 200, job.id);
+      });
+    } else {
+      const results = await Promise.allSettled(candidates.map(async row => {
+        const orderSignal = AbortSignal.any([this.stopSignal.signal, AbortSignal.timeout(15000)]);
+        const result = await this.shipx.shippingOrderTransition(job.company_id, JSON.parse(row.metadata), job.day, new Date(job.cutoff), orderSignal);
+        if (!this.allowed(job) || this.stopping) return;
+        this.store.db.prepare("UPDATE shipping_scan_orders SET state='done',result=? WHERE scan_id=? AND order_id=?")
+          .run(result ? JSON.stringify(result) : null, job.id, row.order_id);
+      }));
+      const failure = results.find(item => item.status === 'rejected'); if (failure) throw failure.reason;
+      if (!this.allowed(job) || this.stopping) return;
+      const pending = this.store.db.prepare("SELECT COUNT(*) AS n FROM shipping_scan_orders WHERE scan_id=? AND state='pending'").get(job.id).n;
+      const state = job.state === 'listing' ? 'listing' : pending ? 'timelines' : 'ready';
+      this.store.db.prepare('UPDATE shipping_scans SET state=?,attempts=0,error=NULL,next_attempt=? WHERE id=?')
+        .run(state, this.clock().getTime() + 200, job.id);
+      if (state === 'ready') this.audit(job, 'success');
+    }
+  }
+  async flush() {
+    const job = this.store.db.prepare(`SELECT * FROM shipping_scans WHERE state IN ('ready','failed') AND notify=1 AND notify_state='pending'
+      AND notify_next<=? ORDER BY id LIMIT 1`).get(this.clock().getTime());
+    if (!job) return;
+    if (!this.allowed(job)) { this.store.db.prepare("UPDATE shipping_scans SET notify_state='cancelled' WHERE id=?").run(job.id); return; }
+    const group = this.store.group(job.group_id);
+    let payload = job.payload && JSON.parse(job.payload);
+    if (!payload) {
+      let reply;
+      if (job.state === 'ready') reply = dailyShippedReply(this.view(job).report, group.company_name, time.format(new Date(job.cutoff)), this.config.origin, this.link(job));
+      else {
+        const item = this.store.support.create({ requestId: `shipping-scan:${job.id}`, group, actor: job.actor, question: job.question || `รายงานจัดส่ง ${job.day}`, reason: 'upstream_error', detail: job.error });
+        reply = handoffReply(item.id, group.company_name, 'upstream_error');
+      }
+      payload = addCompanyHeader(reply, group.company_name).message;
+      this.store.db.prepare('UPDATE shipping_scans SET payload=? WHERE id=?').run(JSON.stringify(payload), job.id);
+    }
+    try {
+      await this.line.push(job.group_id, payload, job.retry_key);
+      if (this.stopping) return;
+      this.store.db.prepare("UPDATE shipping_scans SET notify_state='sent' WHERE id=?").run(job.id);
+      this.audit(job, 'sent', undefined, '/v2/bot/message/push');
+    } catch (error) {
+      if (this.stopping) return;
+      this.store.db.prepare('UPDATE shipping_scans SET notify_attempts=notify_attempts+1,notify_state=?,notify_next=? WHERE id=?')
+        .run(job.notify_attempts >= 2 || error.retryable === false ? 'failed' : 'pending', this.clock().getTime() + 60000 * 2 ** job.notify_attempts, job.id);
+      this.audit(job, 'retry_pending', failureReason(error), '/v2/bot/message/push');
+    }
+  }
+  async tick() {
+    if (this.running || this.stopping) return;
+    this.running = true;
+    try {
+      const job = this.store.db.prepare("SELECT * FROM shipping_scans WHERE state IN ('listing','timelines') AND next_attempt<=? ORDER BY next_attempt,id LIMIT 1").get(this.clock().getTime());
+      if (job) {
+        if (!this.allowed(job)) this.store.db.prepare("UPDATE shipping_scans SET state='cancelled' WHERE id=?").run(job.id);
+        else try { await this.step(job); } catch (error) {
+          if (this.stopping) return;
+          if (!this.allowed(job)) { this.store.db.prepare("UPDATE shipping_scans SET state='cancelled' WHERE id=?").run(job.id); return; }
+          const retry = transient(error) && job.attempts < 2;
+          this.store.db.prepare('UPDATE shipping_scans SET state=?,attempts=attempts+1,error=?,next_attempt=? WHERE id=?')
+            .run(retry ? job.state : 'failed', failureReason(error), this.clock().getTime() + 5000 * 2 ** job.attempts, job.id);
+          this.audit(job, retry ? 'retry_pending' : 'upstream_error', failureReason(error), error.endpoint);
+        }
+      }
+      if (!this.stopping) await this.flush();
+    } finally { this.running = false; }
+  }
+  start() {
+    this.timer = setInterval(() => { if (!this.running && !this.stopping) this.current = this.tick().catch(() => console.error('Shipping scan worker failed.')); }, 250);
+    this.timer.unref();
+  }
+  async stop() { this.stopping = true; clearInterval(this.timer); this.stopSignal.abort(); await this.current; }
+}
+module.exports = { ShippingScanQueue };

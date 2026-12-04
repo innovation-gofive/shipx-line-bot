@@ -1,4 +1,4 @@
-const { SEARCH_ENDPOINT, VARIANT_ENDPOINT, STOCK_ENDPOINT, DAILY_ENDPOINT, SALES_ENDPOINT, SHIPPING_ENDPOINT, ORDER_TIMELINE_ENDPOINT } = require('./shipx');
+const { SEARCH_ENDPOINT, VARIANT_ENDPOINT, STOCK_ENDPOINT, DAILY_ENDPOINT, SALES_ENDPOINT, SHIPPING_ENDPOINT, ORDER_TIMELINE_ENDPOINT, reportDates } = require('./shipx');
 const { parseCommand, interpret, createClassifier, HELP } = require('./intent');
 const { createPresenter } = require('./ai-response');
 const { orderReply, orderTimelineReply, addShippingIssuesLink, addCompanyHeader, stockReply, overviewReply, salesReply, shippingReply, dailyShippedReply, stockOverviewReply, handoffReply, adminRequestReply } = require('./replies');
@@ -25,7 +25,7 @@ const features = {
   daily_shipped: { permission: 'report_enabled', action: 'report.daily_shipped', endpoint: SHIPPING_ENDPOINT + ' + ' + ORDER_TIMELINE_ENDPOINT, label: 'ดูรายงานจัดส่งรายวัน' },
 };
 function active(group) { return !!(group?.active && group.bot_present && group.company_id); }
-async function answerCommand({ store, shipx, groupId, text, actor = null, question, classify = null, present = null, actionPage = 0, escalate = false, requestId = null, quickReplyEnabled = false }) {
+async function answerCommand({ store, shipx, groupId, text, actor = null, question, classify = null, present = null, actionPage = 0, escalate = false, requestId = null, quickReplyEnabled = false, shippingReports = null }) {
   const group = store.group(groupId);
   const audit = { actor, groupId, companyId: group?.company_id || null, action: 'bot.request',
     question: String(question ?? text ?? '').slice(0, 450).toWellFormed() };
@@ -94,7 +94,7 @@ async function answerCommand({ store, shipx, groupId, text, actor = null, questi
     return plain(fallbackConversation(group, feature.label));
   }
   if (!stillAllowed()) return changed();
-  let reply, outcome, issuesReport, configurationRequired = false, accessUnavailable = false;
+  let reply, outcome, issuesReport, deferred = false, configurationRequired = false, accessUnavailable = false;
   audit.endpoint = feature.endpoint;
   try {
     if (command.type === 'order') {
@@ -121,10 +121,20 @@ async function answerCommand({ store, shipx, groupId, text, actor = null, questi
       outcome = 'success';
     } else if (command.type === 'daily_shipped') {
       const now = new Date(),offset=command.offset || 0;
-      const report = await shipx.dailyShippedOrders(group.company_id, now, AbortSignal.timeout(20000),offset), time = offset ? '23:59' : bangkokTime.format(now);
-      reply = dailyShippedReply(report, group.company_name, time, shipx.config?.origin,
-        shippedReportLink(store, group, report, time, shipx.config?.origin, now.getTime(), 'reply'));
-      outcome = 'success';
+      if (shippingReports) {
+        const cutoff = offset ? new Date(reportDates(1, now, offset)[0] + 'T23:59:59.999+07:00') : now;
+        const job = shippingReports.request(group, cutoff, 'reply', escalate, actor, audit.question);
+        const view = shippingReports.view(job);
+        audit.reference = `SCAN-${job.id}`;
+        if (view.ready) reply = dailyShippedReply(view.report, group.company_name, bangkokTime.format(new Date(job.cutoff)), shipx.config?.origin, shippingReports.link(job));
+        else { reply = shippingReports.pending(job); deferred = true; }
+        outcome = view.ready ? 'success' : 'processing';
+      } else {
+        const report = await shipx.dailyShippedOrders(group.company_id, now, AbortSignal.timeout(20000),offset), time = offset ? '23:59' : bangkokTime.format(now);
+        reply = dailyShippedReply(report, group.company_name, time, shipx.config?.origin,
+          shippedReportLink(store, group, report, time, shipx.config?.origin, now.getTime(), 'reply'));
+        outcome = 'success';
+      }
     } else {
       const now = new Date(), offset = command.offset || 0;
       reply = command.type === 'sales' ? salesReply(await shipx.salesReport(group.company_id, command.days, now, offset)) :
@@ -144,7 +154,7 @@ async function answerCommand({ store, shipx, groupId, text, actor = null, questi
     const footer = reply.message.contents.footer.contents.at(-1);
     if (footer?.type === 'text') footer.text = group.company_name;
   }
-  if (reply && present) {
+  if (reply && present && !deferred) {
     try {
       const composed = await present(reply, { type: command.type, canContinue: stillAllowed });
       if (!stillAllowed()) return changed();
@@ -166,7 +176,7 @@ async function answerCommand({ store, shipx, groupId, text, actor = null, questi
   if (outcome === 'not_found') return plain(command.type === 'stock' ? 'ไม่พบ SKU หรือบาร์โค้ดนี้ในบริษัทที่ผูกกับกลุ่ม กรุณาตรวจสอบรหัสสินค้าอีกครั้งค่ะ' : NOT_FOUND);
   return handoff(['stock_unavailable','ambiguous','search_limit'].includes(outcome) ? outcome : 'upstream_error', audit.detail);
 }
-function createWorker({ config, store, shipx, line, classify = createClassifier(config), present = createPresenter(config) }) {
+function createWorker({ config, store, shipx, line, shippingReports = null, classify = createClassifier(config), present = createPresenter(config) }) {
   let running = false, stopping = false, timer, current;
   const limits = new Map();
   async function processEvent(event, receivedAt) {
@@ -199,7 +209,7 @@ function createWorker({ config, store, shipx, line, classify = createClassifier(
     limits.set(groupId, bucket);
     for (const [key, item] of limits) if (now - item.start > 120000) limits.delete(key);
     if (++bucket.count > 20) { store.audit({ groupId, action: 'bot.request', outcome: 'rate_limited' }); return; }
-    const result = await answerCommand({ store, shipx, groupId, text: event.command, actionPage: event.actionPage, question: event.question, actor: event.source.userId || null, classify, present, escalate:true, requestId:event.webhookEventId, quickReplyEnabled: !event.actionToken });
+    const result = await answerCommand({ store, shipx, shippingReports, groupId, text: event.command, actionPage: event.actionPage, question: event.question, actor: event.source.userId || null, classify, present, escalate:true, requestId:event.webhookEventId, quickReplyEnabled: !event.actionToken });
     const latest = store.group(groupId);
     if (latest?.revision !== result.revision) return;
     if (Date.now() - receivedAt >= 50000 || Date.now() - event.timestamp >= 55000) {

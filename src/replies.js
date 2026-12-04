@@ -268,6 +268,15 @@ function shippingReply(report, issuesOnly = false, notificationTime = null) {
   });
 }
 
+function pendingShippingReply(day, cutoff, url, notify = false) {
+  const reply = card('🚚 กำลังรวบรวมรายงานจัดส่ง', `ประจำวันที่ ${dateLabel(day)}`,
+    [{ rows: [['สถานะ', 'กำลังตรวจออเดอร์ที่เริ่มขนส่ง']], detail: 'เปิดลิงก์ดูความคืบหน้าและรายการที่พบได้เลยจ้าาา' }],
+    `ข้อมูลถึง ${cutoff} น. เวลาไทย · ${notify ? 'เมื่อรวบรวมครบจะส่งสรุปกลับเข้ากลุ่ม' : 'เมื่อรวบรวมครบ ลิงก์นี้จะแสดงสรุปทั้งหมด'}`, 'เปิดดูความคืบหน้าได้');
+  reply.message.contents.body.contents.push(text('ดูรายการออเดอร์และความคืบหน้า ›', { size: 'sm', color: accent, weight: 'bold',
+    action: { type: 'uri', label: 'ดูรายการออเดอร์', uri: url } }));
+  return reply;
+}
+
 function dailyShippedReply(report, companyName, notificationTime, assetBase, url) {
   const date = dateLabel(report.date);
   const asset = name => assetBase ? new URL(`/assets/platforms/${name}.png?v=2`, assetBase).href : undefined;
@@ -320,4 +329,4 @@ function shippingFollowUpReply(groups, date, notificationTime, url) {
   return summary;
 }
 
-module.exports = { orderReply, orderTimelineReply, addShippingIssuesLink, addCompanyHeader, stockReply, overviewReply, salesReply, shippingReply, dailyShippedReply, shippingFollowUpReply, stockOverviewReply, handoffReply, adminRequestReply, card };
+module.exports = { orderReply, orderTimelineReply, addShippingIssuesLink, addCompanyHeader, stockReply, overviewReply, salesReply, shippingReply, dailyShippedReply, pendingShippingReply, shippingFollowUpReply, stockOverviewReply, handoffReply, adminRequestReply, card };
