@@ -113,7 +113,7 @@ const toolsByType = {
   sales: ['get_sales_report', 'Read sales totals for the requested period.'],
   shipping: ['get_shipping_progress', 'Read orders scheduled for shipping on a date, calculate how many are due, packed, not yet packed, shipped, and percentage packed.'],
   shipping_issues: ['get_shipping_issues', 'Find scheduled-shipping orders that are not packed or have an issue and need attention before shipping.'],
-  daily_shipped: ['get_daily_shipped', 'Count distinct orders that entered in-transit status 2005 during the requested Bangkok day, using status timeline timestamps, regardless of order date, due date or current status. Dates are bound locally.'],
+  daily_shipped: ['get_daily_shipped', 'Read the company shipping-report history for the requested Bangkok day, then count only its distinct orders whose latest real transition into in-transit status 2005 occurred on that day up to the report cutoff. Later delivery does not exclude an order; a later transit re-entry on another day does. Dates are bound locally.'],
   help: ['show_help', 'Use for unclear, unsupported, or unrelated questions.'],
 };
 function createClassifier(config, fetcher = fetch) {
@@ -165,4 +165,4 @@ async function interpret(text, classify, allowedTypes) {
   return fallback || { type: 'help' };
 }
 
-module.exports = { REFERENCE, HELP, parseCommand, interpret, createClassifier };
+module.exports = { REFERENCE, HELP, parseCommand, interpret, createClassifier, hasShipXTopic };

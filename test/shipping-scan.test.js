@@ -2,12 +2,16 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const { Store } = require('../src/store');
 const { ShipXClient, SHIPPING_ENDPOINT } = require('../src/shipx');
+const { SHIPPING_HISTORY_ENDPOINT, history } = require('./fixtures/shipping-history');
 const { ShippingScanQueue } = require('../src/shipping-scan');
 const { answerCommand } = require('../src/bot');
 const { createNotifications } = require('../src/notifications');
 const { createApp } = require('../src/app');
 const { renderShippingScan } = require('../src/shipping-report');
 const { createHmac } = require('node:crypto');
+const { mkdtempSync, rmSync, rmdirSync } = require('node:fs');
+const { join } = require('node:path');
+const { tmpdir } = require('node:os');
 const groupId = 'C' + '1'.repeat(32);
 const config = { origin: 'http://localhost:3000', shipxBaseUrl: 'https://api.example.test', shipxApiKey: 'fake',
   shippingDateIsDueDate: false, adminPassword: 'test-password-long-enough', lineSecret: 'fake', lineToken: 'fake' };
@@ -21,14 +25,16 @@ function setup(t, fetcher) {
   fixture.shipx = new ShipXClient(config, async (url, options) => {
     fixture.calls.push(url.pathname);
     if (fetcher) return fetcher(url, options, fixture);
-    if (url.pathname === SHIPPING_ENDPOINT) {
-      const filter = JSON.parse(options.body); assert.equal(filter.pageSize, 25); assert.equal(filter.sortOrder, 'asc');
-      assert.deepEqual(filter.companyIds, [101]); assert(!('status' in filter)); assert(!('shippingStartDate' in filter)); assert(!('startDate' in filter));
-      const all = Array.from({ length: 29 }, (_, i) => row(i + 1));
-      return Response.json({ data: { data: all.slice((filter.pageNumber - 1) * 25, filter.pageNumber * 25), totalCount: all.length, hasMore: filter.pageNumber === 1 } });
+    assert.notEqual(url.pathname, SHIPPING_ENDPOINT, 'Never scan the whole company order list');
+    if (url.pathname === SHIPPING_HISTORY_ENDPOINT) {
+      assert.equal(url.searchParams.get('companyId'), '101');
+      fixture.reportCutoff = new Date(url.searchParams.get('toDate'));
+      fixture.reportFrom = Date.parse(url.searchParams.get('fromDate'));
+      return history(Array.from({ length: 29 }, (_, i) => i + 1), { dateCreated: new Date(Math.max(fixture.reportFrom, fixture.reportCutoff.getTime()-1000)).toISOString() });
     }
     const id = Number(url.pathname.split('/').at(-2));
-    const timestamp = new Date(Math.max(Date.parse(url.searchParams.get('startDate')), Date.parse(url.searchParams.get('endDate')) - 1000)).toISOString();
+    if (url.pathname.endsWith('/detail')) return Response.json({data:row(id)});
+    const timestamp = new Date(Math.max(fixture.reportFrom, fixture.reportCutoff.getTime() - 1000)).toISOString();
     return Response.json({ data: { orderId: id, timeline: [2, 5, 27].includes(id) ? [{ ...event(), timestamp }] : [] } });
   });
   fixture.queue = new ShippingScanQueue({ config, store, shipx: fixture.shipx, line: { push: async (...args) => sent.push(args) }, clock: () => fixture.now });
@@ -38,7 +44,7 @@ function setup(t, fetcher) {
 }
 
 test('LINE answers immediately with a progress link before any ShipX request and does not open an Admin case', async t => {
-  const f = setup(t);
+  const f = setup(t); f.queue.runFast = async job => job;
   const reply = await answerCommand({ store: f.store, shipx: f.shipx, shippingReports: f.queue, groupId, text: 'รายงานการจัดส่งวันนี้',
     actor: 'USER', question: '@Shiny รายงานการจัดส่งวันนี้', escalate: true, requestId: 'instant-report',
     present: () => assert.fail('Pending cards need no AI presentation') });
@@ -50,20 +56,18 @@ test('LINE answers immediately with a progress link before any ShipX request and
   assert.equal(reply.message.contents.header.contents[2].text, 'ABC Logistics');
 });
 
-test('catalog and timeline progress survive worker restarts and one complete card is pushed with the exact list', async t => {
+test('report discovery and timeline progress survive worker restarts and one complete card is pushed with the exact list', async t => {
   const f = setup(t), group = f.store.group(groupId), job = f.queue.request(group, cutoff, 'reply', true, 'USER', 'รายงานจัดส่ง');
-  await f.tick(); assert.equal(f.queue.get(job.id).listed, 25);
+  await f.tick(); assert.equal(f.queue.get(job.id).listed, 29);
   const firstCalls = f.calls.length;
   f.queue = new ShippingScanQueue({ config, store: f.store, shipx: f.shipx, line: { push: async (...args) => f.sent.push(args) }, clock: () => f.now });
-  await f.tick(); assert.equal(f.queue.get(job.id).listed, 25); assert.equal(f.calls.length, firstCalls + 4);
-  const partial = f.queue.view(f.queue.get(job.id)); assert.equal(partial.checked, 4); assert.equal(partial.ready, false);
-  for (let i = 0; i < 5; i++) await f.tick();
-  const early = f.queue.view(f.queue.get(job.id)); assert.equal(early.job.listed, 25); assert.equal(early.ready, false);
-  assert.match(renderShippingScan('ABC', early), /ORDER-5/);
+  await f.tick(); assert.equal(f.queue.get(job.id).listed, 29); assert.equal(f.calls.length, firstCalls + 16);
+  const partial = f.queue.view(f.queue.get(job.id)); assert.equal(partial.checked, 8); assert.equal(partial.ready, false);
+  assert.match(renderShippingScan('ABC', partial), /ORDER-27/);
   f.queue = new ShippingScanQueue({ config, store: f.store, shipx: f.shipx, line: { push: async (...args) => f.sent.push(args) }, clock: () => f.now });
   assert.equal((await f.drain(job.id)).state, 'ready');
   const view = f.queue.view(f.queue.get(job.id));
-  assert.equal(view.job.listed, 29); assert.equal(f.calls.filter(path => path === SHIPPING_ENDPOINT).length, 2);
+  assert.equal(view.job.listed, 29); assert.equal(f.calls.filter(path => path === SHIPPING_HISTORY_ENDPOINT).length, 1);
   assert.equal(view.report.total, 3); assert.deepEqual(view.report.orders.map(order => order.orderNo), ['ORDER-2','ORDER-5','ORDER-27']);
   assert.equal(f.calls.filter(path => path === '/api/v1/Order/2/status-history').length, 1);
   assert.equal(f.sent.length, 1); assert.match(f.sent[0][1].altText, /3 ออเดอร์/);
@@ -74,11 +78,11 @@ test('catalog and timeline progress survive worker restarts and one complete car
 test('transient page timeouts retry the same page and retain finished timeline work', async t => {
   let failed = false;
   const f = setup(t, async (url, options) => {
-    if (url.pathname === SHIPPING_ENDPOINT) {
+    if (url.pathname === SHIPPING_HISTORY_ENDPOINT) {
       if (!failed) { failed = true; throw Object.assign(new Error('Timeout'), { name: 'TimeoutError' }); }
-      assert.equal(JSON.parse(options.body).pageNumber, 1);
-      return Response.json({ data: { data: [row(2)], hasMore: false } });
+      return history([2]);
     }
+    if(url.pathname.endsWith('/detail')) return Response.json({data:row(2)});
     return Response.json({ data: { orderId: 2, timeline: [event()] } });
   });
   const job = f.queue.request(f.store.group(groupId), cutoff);
@@ -131,8 +135,12 @@ test('a slow scheduled scan completes beyond the 15-minute trigger window withou
 });
 
 test('cross-company or unverifiable results fail visibly without claiming a partial report is complete', async t => {
-  const f = setup(t, async url => url.pathname === SHIPPING_ENDPOINT ? Response.json({ data: { data: [row(1),row(2)], hasMore: false } }) :
-    Response.json({ data: { orderId: url.pathname.includes('/1/') ? 1 : 999, timeline: [event()] } }));
+  const f = setup(t, async url => {
+    if(url.pathname === SHIPPING_HISTORY_ENDPOINT) return history([1,2]);
+    const id=Number(url.pathname.split('/').at(-2));
+    if(url.pathname.endsWith('/detail')) return Response.json({data:row(id)});
+    return Response.json({data:{orderId:id===1?1:999,timeline:[event()]}});
+  });
   const job = f.queue.request(f.store.group(groupId), cutoff);
   assert.equal((await f.drain(job.id)).state, 'failed');
   const view = f.queue.view(f.queue.get(job.id)); assert.equal(view.ready, false);
@@ -148,10 +156,10 @@ test('LINE retries the completed card with the same link, payload and retry key'
   assert.equal(f.sent.length, 2); assert.deepEqual(f.sent[0], f.sent[1]);
 });
 
-test('changing group permissions during a catalog lookup cancels data and notifications', async t => {
+test('changing group permissions during a shipping-report lookup cancels data and notifications', async t => {
   const f = setup(t, async (_url, _options, fixture) => {
     fixture.store.mapGroup(groupId, { companyId: 202, active: true, orderEnabled: true, reportEnabled: true, name: 'Other', revision: fixture.store.group(groupId).revision }, 'admin');
-    return Response.json({ data: { data: [row(1)], hasMore: false } });
+    return history([1]);
   });
   const job = f.queue.request(f.store.group(groupId), cutoff, 'reply', true);
   await f.tick(); await f.tick(); assert.equal(f.queue.get(job.id).state, 'cancelled');
@@ -163,7 +171,7 @@ test('the signed LINE webhook replies with the pending card before ShipX and lat
   f.now = new Date();
   const { app, worker, shippingReports } = await createApp({ config, store: f.store, shipx: f.shipx,
     line: { reply: async (...args) => replies.push(args), push: async (...args) => f.sent.push(args) } });
-  t.after(() => worker.stop()); f.queue = shippingReports; shippingReports.clock = () => f.now;
+  t.after(() => worker.stop()); f.queue = shippingReports; shippingReports.clock = () => f.now; shippingReports.runFast = async job => job;
   const server = app.listen(0, '127.0.0.1'); await new Promise(resolve => server.once('listening', resolve));
   t.after(() => new Promise(resolve => server.close(resolve)));
   const body = JSON.stringify({ destination: 'BOT', events: [{ type: 'message', webhookEventId: 'async-shipping-event', timestamp: Date.now(),
@@ -175,4 +183,82 @@ test('the signed LINE webhook replies with the pending card before ShipX and lat
   assert.equal(f.store.support.list().total, 0);
   const job = f.store.db.prepare('SELECT * FROM shipping_scans').get(); assert.equal(job.notify, 1);
   await f.drain(job.id); assert.equal(f.sent.length, 1); assert.match(f.sent[0][1].altText, /3 ออเดอร์/);
+});
+
+test('fast report verification returns the final LINE card directly without a duplicate Push or progress card', async t => {
+  const f = setup(t);
+  const reply = await answerCommand({ store: f.store, shipx: f.shipx, shippingReports: f.queue, groupId,
+    text: 'รายงานการจัดส่งวันนี้', actor: 'USER', escalate: true, requestId: 'fast-report' });
+  assert.match(reply.text, /Total: 3/); assert.doesNotMatch(reply.text, /กำลังรวบรวม/);
+  const job = f.store.db.prepare('SELECT * FROM shipping_scans').get();
+  assert.equal(job.state, 'ready'); assert.equal(job.notify, 0); assert.equal(job.notify_state, 'cancelled');
+  assert.equal(f.calls.filter(path => path === SHIPPING_HISTORY_ENDPOINT).length, 1);
+  assert.equal(f.calls.length, 59); assert.equal(f.store.support.list().total, 0);
+  const link = reply.message.contents.body.contents.find(item => item.action?.type === 'uri').action.uri;
+  assert.equal(f.store.shippingReport(new URL(link).hash.slice(1), f.now.getTime()).orders.scanId, job.id);
+  await f.tick(); assert.equal(f.sent.length, 0);
+});
+
+test('the fast response budget preserves completed orders and resumes only unfinished work without a timeout retry', async t => {
+  let block = true;
+  const f = setup(t, async (url, options) => {
+    if (url.pathname === SHIPPING_HISTORY_ENDPOINT) return history([1, 2]);
+    const id = Number(url.pathname.split('/').at(-2));
+    if (id === 2 && block) {
+      await new Promise((resolve, reject) => {
+        const timer = setTimeout(resolve, 2000);
+        options.signal.addEventListener('abort', () => { clearTimeout(timer); reject(options.signal.reason); }, { once: true });
+      });
+    }
+    if (url.pathname.endsWith('/detail')) return Response.json({ data: row(id) });
+    return Response.json({ data: { orderId: id, timeline: [event()] } });
+  });
+  const job = f.queue.request(f.store.group(groupId), cutoff);
+  const partial = await f.queue.runFast(job, 80);
+  assert.equal(partial.state, 'timelines'); assert.equal(partial.attempts, 0); assert.equal(partial.error, null);
+  assert.equal(f.queue.view(partial).checked, 1); assert.equal(f.queue.view(partial).ready, false);
+  assert.equal(f.queue.view(partial).report.total, 1);
+  block = false; await f.drain(job.id);
+  assert.equal(f.queue.view(f.queue.get(job.id)).report.total, 2);
+  assert.equal(f.calls.filter(path => path === SHIPPING_HISTORY_ENDPOINT).length, 1);
+  assert.equal(f.calls.filter(path => path === '/api/v1/Order/1/status-history').length, 1);
+  assert.equal(f.calls.filter(path => path === '/api/v2/Order/2/detail').length, 2);
+  assert.equal(f.store.support.list().total, 0);
+});
+
+test('upgrading cancels old catalog scans but preserves ready links and does not reset new notification retries on restart', t => {
+  const directory = mkdtempSync(join(tmpdir(), 'shipx-shipping-upgrade-')), filename = join(directory, 'app.sqlite');
+  let store;
+  t.after(() => {
+    store?.close();
+    for (const suffix of ['', '-shm', '-wal']) rmSync(filename + suffix, { force: true });
+    rmdirSync(directory);
+  });
+  store = new Store(filename); store.seedDemo();
+  const now = Date.now(), instant = new Date(now), day = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Bangkok' }).format(instant);
+  const group = store.group(groupId);
+  const insert = store.db.prepare(`INSERT INTO shipping_scans(group_id,company_id,revision,day,cutoff,source,state,notify,retry_key,created_at,expires_at)
+    VALUES(?,?,?,?,?,'reply',?,1,?,?,?)`);
+  const active = Number(insert.run(groupId, 101, group.revision, day, instant.toISOString(), 'timelines', 'old-active', now, now + 86400000).lastInsertRowid);
+  const ready = Number(insert.run(groupId, 101, group.revision, day, instant.toISOString(), 'ready', 'old-ready', now, now + 86400000).lastInsertRowid);
+  const token = store.saveShippingReport(group, day, '18:00', { kind: 'shipped_scan', source: 'reply', scanId: ready, revision: group.revision }, now);
+  store.db.prepare(`INSERT INTO shipping_summary_notifications(group_id,company_id,revision,day,retry_key,payload,attempts,next_attempt)
+    VALUES(?,?,?,?,?,'old-payload',2,123)`).run(groupId, 101, group.revision, day, 'scheduled-retry');
+  // Recreate the previously deployed schema, before the new source discriminator existed.
+  store.db.exec('ALTER TABLE shipping_scans DROP COLUMN mode'); store.close(); store = null;
+  store = new Store(filename);
+  assert.equal(store.db.prepare('SELECT state FROM shipping_scans WHERE id=?').get(active).state, 'cancelled');
+  const saved = store.db.prepare('SELECT * FROM shipping_scans WHERE id=?').get(ready);
+  assert.equal(saved.state, 'ready'); assert.equal(saved.notify_state, 'cancelled');
+  assert.equal(store.shippingReport(token, now).orders.scanId, ready);
+  const queue = new ShippingScanQueue({ config, store, shipx: {}, line: {} });
+  assert.equal(queue.view(saved).ready, true);
+  const retry = store.db.prepare('SELECT payload,attempts,next_attempt FROM shipping_summary_notifications').get();
+  assert.deepEqual({ ...retry }, { payload: null, attempts: 0, next_attempt: 0 });
+  const replacement = queue.request(store.group(groupId), instant);
+  assert.notEqual(replacement.id, active); assert.notEqual(replacement.id, ready); assert.equal(replacement.mode, 'history_latest');
+  store.db.prepare("UPDATE shipping_summary_notifications SET payload='new-payload',attempts=1,next_attempt=456").run();
+  store.close(); store = null; store = new Store(filename);
+  assert.deepEqual({ ...store.db.prepare('SELECT payload,attempts,next_attempt FROM shipping_summary_notifications').get() },
+    { payload: 'new-payload', attempts: 1, next_attempt: 456 });
 });

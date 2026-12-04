@@ -47,4 +47,32 @@ async function fetchOrderTimeline(client, orderId, signal) {
   return (await fetchOrderEvents(client, orderId, signal)).map(({ statusCode, timestamp }) => ({ status: orderStatus(statusCode).label, timestamp }));
 }
 
-module.exports = { fetchOrderTimeline, fetchOrderEvents, timelineTimestamp, ORDER_TIMELINE_ENDPOINT, TIMELINE_PAGE_SIZE, TIMELINE_MAX_PAGES };
+async function fetchLatestShippingTransition(client, orderId, signal) {
+  const endpoint = ORDER_TIMELINE_ENDPOINT.replace('{orderId}', String(orderId));
+  const error = reason => serviceError('ShipX', endpoint, reason);
+  const seen = new Set(); let last = Infinity;
+  // Do not date-filter: a more recent re-entry into transit can exclude an older day.
+  for (let pageNumber = 1; pageNumber <= 200; pageNumber++) {
+    signal?.throwIfAborted();
+    const json = await client.get(endpoint, { pageNumber, pageSize: 25, sortDirection: 'desc' }, signal);
+    if (json.data?.orderId !== orderId || !Array.isArray(json.data.timeline) || json.data.timeline.length > 25) throw error('order_history_not_verified');
+    let latest = null;
+    for (const item of json.data.timeline) {
+      if (!Number.isSafeInteger(item?.eventId) || item.eventId < 1 || seen.has(item.eventId) || !Number.isSafeInteger(item.statusCode)) throw error('order_history_event_not_verified');
+      seen.add(item.eventId);
+      const timestamp = timelineTimestamp(item.timestamp);
+      if (!timestamp || !/(?:Z|[+-]\d{2}:\d{2})$/i.test(timestamp)) throw error('shipping_transition_time_not_verified');
+      const instant = Date.parse(timestamp);
+      if (instant > last) throw error('order_history_sort_not_verified');
+      last = instant;
+      if (item.eventType === 'PACKED_STATUS_PRESERVED' || item.eventType === 'ORDER_CREATED' || item.statusCode !== 2005 || item.previousStatusCode === 2005) continue;
+      if (!Number.isSafeInteger(item.previousStatusCode)) throw error('shipping_transition_not_verified');
+      latest ||= timestamp;
+    }
+    if (latest) return latest;
+    if (json.data.timeline.length < 25) return null;
+  }
+  throw error('order_history_scan_limit');
+}
+
+module.exports = { fetchOrderTimeline, fetchOrderEvents, fetchLatestShippingTransition, timelineTimestamp, ORDER_TIMELINE_ENDPOINT, TIMELINE_PAGE_SIZE, TIMELINE_MAX_PAGES };

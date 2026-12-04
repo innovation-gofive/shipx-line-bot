@@ -6,6 +6,7 @@ const { verifySignature, addressedCommand } = require('./line');
 const { createWorker, answerCommand, GROUP_ID } = require('./bot');
 const { createClassifier } = require('./intent');
 const { createPresenter } = require('./ai-response');
+const { createChatter, redactCredentials } = require('./ai-chat');
 const { DEFAULT_MODEL } = require('./ai-config');
 const { stockReply } = require('./replies');
 const { createNotifications } = require('./notifications');
@@ -18,7 +19,7 @@ const { ShippingScanQueue } = require('./shipping-scan');
 const { stockReportPage } = require('./stock-page');
 const { stockCoverage } = require('./stock-report');
 const { DEFAULT_NOTIFICATION_TIME, DEFAULT_SHIPPING_SUMMARY_TIME, NOTIFICATION_TIME_ZONE } = require('./notification-time');
-const { isCompanyId, COMPANY_ENDPOINT, SEARCH_ENDPOINT, STOCK_ENDPOINT, DAILY_ENDPOINT, SALES_ENDPOINT, SHIPPING_ENDPOINT, ORDER_TIMELINE_ENDPOINT } = require('./shipx');
+const { isCompanyId, COMPANY_ENDPOINT, SEARCH_ENDPOINT, STOCK_ENDPOINT, DAILY_ENDPOINT, SALES_ENDPOINT, SHIPPING_ENDPOINT, SHIPPING_HISTORY_ENDPOINT, ORDER_TIMELINE_ENDPOINT } = require('./shipx');
 const deriveKey = promisify(scrypt);
 const hash = value => createHash('sha256').update(value).digest('hex');
 const fail = (message, status = 400) => Object.assign(new Error(message), { status });
@@ -40,10 +41,10 @@ function limiter(max, windowMs) {
 }
 async function createApp({ config, store, shipx, line, tokens = null }) {
   const app = express(), salt = randomBytes(32), passwordKey = await deriveKey(config.adminPassword, salt, 64);
-  const classify = createClassifier(config), present = createPresenter(config);
-  const shippingReports = !config.demo && typeof shipx.shippingHistoryPage === 'function' && typeof shipx.shippingOrderTransition === 'function'
+  const classify = createClassifier(config), present = createPresenter(config), chat = createChatter(config);
+  const shippingReports = !config.demo && typeof shipx.shippingCandidates === 'function' && typeof shipx.shippingCandidateResult === 'function'
     ? new ShippingScanQueue({ config, store, shipx, line }) : null;
-  const worker = createWorker({ config, store, shipx, line, classify, present, shippingReports });
+  const worker = createWorker({ config, store, shipx, line, classify, present, shippingReports, chat });
   const notifications = createNotifications({ config, store, shipx, line, present, tokens, shippingReports });
   store.support.importHistory(config.adminUsername);
   store.db.exec('DELETE FROM sessions');
@@ -121,7 +122,7 @@ async function createApp({ config, store, shipx, line, tokens = null }) {
           store.db.prepare('INSERT INTO jobs(id,payload,created_at) VALUES(?,?,?)').run(event.webhookEventId, JSON.stringify(event), Date.now());
           if (event.replyToken) store.audit({ actor: event.source.userId, groupId: event.source.groupId,
             companyId: store.group(event.source.groupId)?.company_id ?? null,
-            action: 'bot.received', outcome: 'received', question: event.question });
+            action: 'bot.received', outcome: 'received', question: redactCredentials(event.question) });
         }
       }
     });
@@ -225,19 +226,19 @@ async function createApp({ config, store, shipx, line, tokens = null }) {
     lineConfigured: !!(config.lineSecret && config.lineToken), shipxConfigured: !!config.shipxBaseUrl && shipxStatus.configured,
     shipxBaseUrl: config.shipxBaseUrl, apiKeyConfigured: shipxStatus.apiKeyConfigured, bearerConfigured: shipxStatus.bearerConfigured,
     shipxAuthMode: shipxStatus.mode, shipxTokenStatus: shipxStatus, shipxOAuthStatus:tokens?.oauth?.status() || null, shipxAccess:shipx.accessStatus?.(store.groups()) || null, adminAlerts: store.support.settings(),
-    aiConfigured: !!classify, aiResponseConfigured: !!present,
+    aiConfigured: !!classify, aiResponseConfigured: !!present, aiChatConfigured: !!chat,
     aiModel: config.openaiModel || DEFAULT_MODEL, aiResponseModel: config.openaiResponseModel || config.openaiModel || DEFAULT_MODEL,
     searchEndpoint: SEARCH_ENDPOINT, companyEndpoint: COMPANY_ENDPOINT,
     stockEndpoint: STOCK_ENDPOINT, overviewEndpoint: DAILY_ENDPOINT, salesEndpoint: SALES_ENDPOINT,
     shippingEndpoint: SHIPPING_ENDPOINT, shippingDateConfirmed: config.demo || !!config.shippingDateIsDueDate,
     notificationTime: DEFAULT_NOTIFICATION_TIME, notificationTimeZone: NOTIFICATION_TIME_ZONE,
-    shippingHistoryEndpoint: ORDER_TIMELINE_ENDPOINT, shippingSummaryTime: DEFAULT_SHIPPING_SUMMARY_TIME,
+    shippingHistoryEndpoint: SHIPPING_HISTORY_ENDPOINT, shippingTimelineEndpoint: ORDER_TIMELINE_ENDPOINT, shippingSummaryTime: DEFAULT_SHIPPING_SUMMARY_TIME,
     });
   });
   app.post('/api/admin/ai/test', limiter(3, 60000), async (req, res) => {
     if (config.demo) throw fail('Demo ไม่เรียก AI จริง ใช้คำสั่งทดสอบ AI ตามคู่มือหรือเปิดในระบบที่ตั้งค่าคีย์แล้ว');
     if (!classify) throw fail('กรุณาตั้ง OPENAI_API_KEY ใน Coolify แล้ว redeploy ก่อน');
-    let planner = false, presenter = null, plannerReason, presenterReason;
+    let planner = false, presenter = null, conversation = null, plannerReason, presenterReason, conversationReason;
     try { planner = await classify(['วันนี้', 'ต้อง', 'ส่ง', 'กี่', 'ออเดอร์', 'แพ็ค', 'แล้ว', 'เท่าไหร่'], ['shipping']) === 'shipping'; }
     catch (error) { plannerReason = failureReason(error); }
     if (!planner && !plannerReason) plannerReason = 'response_not_verified';
@@ -246,8 +247,13 @@ async function createApp({ config, store, shipx, line, tokens = null }) {
       presenter = result.outcome === 'generated';
       if (!presenter) presenterReason = result.reason || 'response_not_verified';
     }
-    store.audit({ actor: config.adminUsername, action: 'ai.test', outcome: planner && presenter !== false ? 'success' : 'failed', detail: [plannerReason, presenterReason].filter(Boolean).join(' / ') || null });
-    res.json({ planner, presenter, plannerReason, presenterReason });
+    if (chat) {
+      const result = await chat({ text: 'วันนี้เหนื่อยนิดหน่อย ขอคำให้กำลังใจหน่อย', contextKey: null });
+      conversation = result.outcome === 'generated';
+      if (!conversation) conversationReason = result.reason || 'response_not_verified';
+    }
+    store.audit({ actor: config.adminUsername, action: 'ai.test', outcome: planner && presenter !== false && conversation !== false ? 'success' : 'failed', detail: [plannerReason, presenterReason, conversationReason].filter(Boolean).join(' / ') || null });
+    res.json({ planner, presenter, conversation, plannerReason, presenterReason, conversationReason });
   });
   app.post('/api/admin/companies/sync', limiter(5, 60000), async (req, res) => {
     let companies;
@@ -277,7 +283,7 @@ async function createApp({ config, store, shipx, line, tokens = null }) {
   app.post(['/api/admin/test-command', '/api/admin/test-order'], limiter(20, 60000), async (req, res) => {
     const b = req.body || {};
     if (Object.keys(b).some(k => !['groupId', 'text'].includes(k)) || !GROUP_ID.test(b.groupId || '') || typeof b.text !== 'string' || b.text.length > 250) throw fail('เลือกกลุ่มและใส่คำสั่งให้ถูกต้อง');
-    const result = await answerCommand({ store, shipx, shippingReports, groupId: b.groupId, text: b.text, actor: config.adminUsername, classify, present });
+    const result = await answerCommand({ store, shipx, shippingReports, chat, groupId: b.groupId, text: b.text, actor: config.adminUsername, classify, present });
     res.json({ reply: result.text, message: result.message || null });
   });
   app.post('/api/admin/test-action', limiter(20, 60000), async (req, res) => {
@@ -285,7 +291,7 @@ async function createApp({ config, store, shipx, line, tokens = null }) {
     if (Object.keys(b).some(k => !['groupId', 'data'].includes(k)) || !GROUP_ID.test(b.groupId || '') || typeof b.data !== 'string') throw fail('เลือกกลุ่มให้ถูกต้อง');
     const choice = choiceByKey(store.botAction(b.data, b.groupId));
     if (!choice) throw fail('ปุ่มหมดอายุหรือสิทธิ์เปลี่ยนแล้ว กรุณาพิมพ์ help ใหม่');
-    const result = await answerCommand({ store, shipx, shippingReports, groupId: b.groupId, text: choice.command, actionPage: choice.page, question: `[กดการ์ด] ${choice.label}`, actor: config.adminUsername, classify, present });
+    const result = await answerCommand({ store, shipx, shippingReports, chat, groupId: b.groupId, text: choice.command, actionPage: choice.page, question: `[กดการ์ด] ${choice.label}`, actor: config.adminUsername, classify, present });
     res.json({ reply: result.text, message: result.message || null });
   });
   app.use('/api', (req, res) => res.status(404).json({ error: 'ไม่พบ API นี้' }));

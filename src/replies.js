@@ -270,7 +270,7 @@ function shippingReply(report, issuesOnly = false, notificationTime = null) {
 
 function pendingShippingReply(day, cutoff, url, notify = false) {
   const reply = card('🚚 กำลังรวบรวมรายงานจัดส่ง', `ประจำวันที่ ${dateLabel(day)}`,
-    [{ rows: [['สถานะ', 'กำลังตรวจออเดอร์ที่เริ่มขนส่ง']], detail: 'เปิดลิงก์ดูความคืบหน้าและรายการที่พบได้เลยจ้าาา' }],
+    [{ rows: [['สถานะ', 'กำลังตรวจออเดอร์จากรายงานจัดส่ง']], detail: 'เปิดลิงก์ดูความคืบหน้าและรายการที่พบได้เลยจ้าาา' }],
     `ข้อมูลถึง ${cutoff} น. เวลาไทย · ${notify ? 'เมื่อรวบรวมครบจะส่งสรุปกลับเข้ากลุ่ม' : 'เมื่อรวบรวมครบ ลิงก์นี้จะแสดงสรุปทั้งหมด'}`, 'เปิดดูความคืบหน้าได้');
   reply.message.contents.body.contents.push(text('ดูรายการออเดอร์และความคืบหน้า ›', { size: 'sm', color: accent, weight: 'bold',
     action: { type: 'uri', label: 'ดูรายการออเดอร์', uri: url } }));
@@ -296,7 +296,7 @@ function dailyShippedReply(report, companyName, notificationTime, assetBase, url
   const detail = report.b2bExpress ? `ยอด B2B รวม Express ${fmt(report.b2bExpress)} ออเดอร์` : undefined;
   const sections = [{ rows, detail }, { rows: [['Total', fmt(report.total)]], emphasis: true }];
   const reply = card(`${assetBase ? '' : '🚚 '}สรุปงานที่จัดส่ง ${date}`, companyName, sections,
-    `นับออเดอร์ที่เปลี่ยนเป็นกำลังขนส่งในวันที่ ${date} ถึง ${notificationTime} น. (เวลาไทย) · ออเดอร์ละ 1 ครั้ง`,
+    `${report.basis === 'history_latest_transition' ? 'อิงรายงานจัดส่งและการเข้าสถานะกำลังขนส่งล่าสุด' : 'นับออเดอร์ที่เปลี่ยนเป็นกำลังขนส่ง'}ในวันที่ ${date} ถึง ${notificationTime} น. (เวลาไทย) · ออเดอร์ละ 1 ครั้ง`,
     `${companyName} · ${fmt(report.total)} ออเดอร์`, undefined, undefined, { logo: asset('delivery') });
   if (url && report.total) reply.message.contents.body.contents.push(text('ดูออเดอร์ที่จัดส่งแล้ว ›', {
     size: 'xs', color: accent, align: 'center', margin: 'sm',

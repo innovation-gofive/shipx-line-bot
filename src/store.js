@@ -48,7 +48,7 @@ class Store {
         attempts INTEGER NOT NULL DEFAULT 0, next_attempt INTEGER NOT NULL DEFAULT 0, error TEXT,
         notify INTEGER NOT NULL DEFAULT 0, notify_state TEXT NOT NULL DEFAULT 'pending', notify_attempts INTEGER NOT NULL DEFAULT 0,
         notify_next INTEGER NOT NULL DEFAULT 0, retry_key TEXT NOT NULL, payload TEXT, actor TEXT, question TEXT,
-        created_at INTEGER NOT NULL, expires_at INTEGER NOT NULL
+        created_at INTEGER NOT NULL, expires_at INTEGER NOT NULL, mode TEXT NOT NULL DEFAULT 'catalog'
       );
       CREATE INDEX IF NOT EXISTS shipping_scans_pending ON shipping_scans(state,next_attempt);
       CREATE INDEX IF NOT EXISTS shipping_scans_group ON shipping_scans(group_id,day,revision);
@@ -90,6 +90,14 @@ class Store {
       if (!columns.has('shipping_summary_time')) this.db.exec(`ALTER TABLE groups ADD COLUMN shipping_summary_time TEXT NOT NULL DEFAULT '${DEFAULT_SHIPPING_SUMMARY_TIME}'`);
       if (!columns.has('stock_alerts_enabled')) this.db.exec('ALTER TABLE groups ADD COLUMN stock_alerts_enabled INTEGER NOT NULL DEFAULT 0');
       if (!columns.has('stock_alerts_time')) this.db.exec("ALTER TABLE groups ADD COLUMN stock_alerts_time TEXT NOT NULL DEFAULT '09:00'");
+      const scanColumns = new Set(this.db.prepare('PRAGMA table_info(shipping_scans)').all().map(column => column.name));
+      if (!scanColumns.has('mode')) {
+        this.db.exec("ALTER TABLE shipping_scans ADD COLUMN mode TEXT NOT NULL DEFAULT 'catalog'");
+        this.db.exec(`UPDATE shipping_summary_notifications SET payload=NULL,attempts=0,next_attempt=0 WHERE state='pending'
+          AND EXISTS(SELECT 1 FROM shipping_scans s WHERE s.mode='catalog' AND s.group_id=shipping_summary_notifications.group_id
+            AND s.company_id=shipping_summary_notifications.company_id AND s.day=shipping_summary_notifications.day)`);
+      }
+      this.db.exec("UPDATE shipping_scans SET notify_state='cancelled',state=CASE WHEN state IN ('listing','timelines') THEN 'cancelled' ELSE state END WHERE mode<>'history_latest'");
     });
     // Use a single app replica with SQLite. Recover jobs after an interrupted restart.
     this.db.prepare("UPDATE jobs SET state='pending' WHERE state='processing'").run();

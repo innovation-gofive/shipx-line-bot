@@ -18,6 +18,7 @@ function loadAIConfig(env, demo = false) {
     openaiModel: model,
     openaiResponseModel: env.OPENAI_RESPONSE_MODEL || model,
     aiResponseEnabled: env.AI_RESPONSE_ENABLED !== 'false',
+    aiChatEnabled: env.AI_CHAT_ENABLED !== 'false',
   };
 }
 

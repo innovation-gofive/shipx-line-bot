@@ -3,6 +3,7 @@ const assert=require('node:assert/strict');
 const {Store}=require('../src/store');
 const {ShipXClient,COMPANY_ENDPOINT,SHIPPING_ENDPOINT,reportDates}=require('../src/shipx');
 const {answerCommand}=require('../src/bot');
+const {SHIPPING_HISTORY_ENDPOINT,batch,history,detail,event,timeline}=require('./fixtures/shipping-history');
 const {parseCommand,interpret}=require('../src/intent');
 const {createApp}=require('../src/app');
 const {createNotifications}=require('../src/notifications');
@@ -16,6 +17,7 @@ function setup(t,visible=[]){
     if(url.pathname===COMPANY_ENDPOINT){f.directoryCalls++;return Response.json({data:{companies:f.visible.map(id=>({companyId:id,companyName:'Company '+id}))}});}
     f.businessCalls.push(url.pathname);
     if(url.pathname===SHIPPING_ENDPOINT)return Response.json({data:{totalCount:0,data:[]}});
+    if(url.pathname===SHIPPING_HISTORY_ENDPOINT)return Response.json({data:{batches:[]}});
     if(url.pathname==='/api/v2/Order/search')return Response.json({data:{data:[],hasMore:false,pageNumber:1,pageSize:100}});
     throw new Error('Unexpected business request '+url.pathname);
   },f.tokens);
@@ -62,24 +64,26 @@ test('yesterday shipping questions select the timeline shipping report and retai
   assert.deepEqual(parseCommand('รายงานการจัดส่งเมื่อวานซืน'),{type:'daily_shipped',days:1,offset:2});
   assert.equal(parseCommand('ออเดอร์กำหนดส่งวันนี้ที่ยังแพ็คไม่เสร็จ').type,'shipping_issues');
 });
-test('daily shipping timelines filter a wider response to the requested Bangkok day and yesterday end-of-day',async()=>{
+test('historical reports use the requested report date and the latest transit date despite a later delivered status',async()=>{
   const calls=[],now=new Date('2026-11-27T15:30:00+07:00');
-  const client=new ShipXClient({...config,shipxApiKey:'test-key'},async (url,options)=>{
-    calls.push(url.pathname);
-    if(url.pathname===SHIPPING_ENDPOINT){assert.deepEqual(JSON.parse(options.body),{companyIds:[companyId],pageNumber:1,pageSize:100,sortBy:'orderId',sortOrder:'asc'});
-      return Response.json({data:{data:[{orderId:1,companyId,shippingPlatform:'Shopee',orderType:0,expressDelivery:false}],hasMore:false}});}
-    assert.equal(url.pathname,'/api/v1/Order/1/status-history');assert.equal(url.searchParams.get('startDate'),'2026-11-26T00:00:00+07:00');assert.equal(url.searchParams.get('endDate'),'2026-11-26T16:59:59.999Z');
-    return Response.json({data:{orderId:1,timeline:['2026-11-25T22:00:00+07:00','2026-11-26T09:00:00+07:00','2026-11-27T09:00:00+07:00'].map((timestamp,index)=>({eventId:index+1,statusCode:2005,previousStatusCode:2004,eventType:'STATUS_CHANGED',timestamp}))}});
-  });
-  const report=await client.dailyShippedOrders(companyId,now,undefined,1);assert.equal(report.date,'2026-11-26');assert.equal(report.total,1);assert.equal(report.shopee,1);assert.equal(calls.length,2);
-});
-test('another company order remains rejected before any timeline can be requested',async()=>{
   const client=new ShipXClient({...config,shipxApiKey:'test-key'},async url=>{
-    assert.equal(url.pathname,SHIPPING_ENDPOINT);
-    return Response.json({data:{data:[{orderId:1,companyId:202}],hasMore:false}});
+    calls.push(url.pathname);assert.notEqual(url.pathname,SHIPPING_ENDPOINT);
+    if(url.pathname===SHIPPING_HISTORY_ENDPOINT){assert.equal(url.searchParams.get('fromDate'),'2026-11-26T00:00:00+07:00');assert.equal(url.searchParams.get('toDate'),'2026-11-26T16:59:59.999Z');return history([1],{dateCreated:'2026-11-26T09:00:00+07:00'});}
+    if(url.pathname.endsWith('/detail'))return Response.json({data:detail(1)});
+    assert.equal(url.searchParams.get('sortDirection'),'desc');assert(!url.searchParams.has('startDate'));
+    return timeline(1,[event(3,{statusCode:4002,previousStatusCode:2005,timestamp:'2026-11-27T10:00:00+07:00'}),event(2,{timestamp:'2026-11-26T09:00:00+07:00'}),event(1,{timestamp:'2026-11-25T22:00:00+07:00'})]);
   });
-  await assert.rejects(client.dailyShippedOrders(companyId,new Date('2026-11-27T15:00:00+07:00')),{reason:'order_company_not_verified'});
+  const report=await client.dailyShippedOrders(companyId,now,undefined,1);assert.equal(report.date,'2026-11-26');assert.equal(report.total,1);assert.equal(report.shopee,1);assert.equal(calls.length,3);
 });
+
+test('another company detail is rejected before any latest timeline can be requested',async()=>{
+  const client=new ShipXClient({...config,shipxApiKey:'test-key'},async url=>{
+    if(url.pathname===SHIPPING_HISTORY_ENDPOINT)return history([1],{dateCreated:'2026-11-27T09:00:00+07:00'});
+    assert(url.pathname.endsWith('/detail'));return Response.json({data:detail(1,{companyId:202})});
+  });
+  await assert.rejects(client.dailyShippedOrders(companyId,new Date('2026-11-27T15:00:00+07:00')),{reason:'shipping_order_access_not_verified'});
+});
+
 test('customer shipping replies use the past shipping date instead of changing to OrderDate overview',async t=>{
   const f=setup(t,[companyId]);let called=0;
   const shipx={config,dailyShippedOrders:async(id,now,_signal,offset)=>{called++;assert.equal(id,companyId);assert.equal(offset,1);return {date:reportDates(1,now,offset)[0],shopee:3,lazada:0,tiktok:0,express:0,b2b:0,b2bExpress:0,total:3};}};

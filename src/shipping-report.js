@@ -45,14 +45,14 @@ const shippingPlatforms = [
 const expressPlatform = order => shippingPlatforms.some(([key]) => key === order.platform) ? order.platform : 'other';
 const transitionClock = new Intl.DateTimeFormat('th-TH', { timeZone: 'Asia/Bangkok', day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23', calendar: 'gregory' });
 function renderShippedReport({ companyName, day, time, orders, basis }) {
-  const transitions = basis === 'status_transition';
+  const transitions = ['status_transition','history_latest_transition'].includes(basis);
   const channels = Object.entries(channelNames).flatMap(([key, name]) => key === 'express' ?
     shippingPlatforms.map(([platform, label]) => ({ name: `${label} (Express)`, rows: orders.filter(order => order.channel === 'express' && expressPlatform(order) === platform) })) :
     [{ name, rows: orders.filter(order => order.channel === key) }]).filter(group => group.rows.length);
   return `<header class="report-header"><h1>ออเดอร์ที่จัดส่งแล้ว</h1>
     <p class="company">${escape(companyName)}</p>
     <p class="report-time">${transitions ? 'วันที่เปลี่ยนเป็นกำลังขนส่ง' : 'วันที่จัดส่ง'} ${escape(day.split('-').reverse().join('/'))} · ถึง ${escape(time)} น. (เวลาไทย)</p>
-    ${transitions ? '<p class="report-time">วัน–เวลาขนส่งเข้ารับอ้างอิงเวลาใน Timeline ที่ ShipX บันทึกเปลี่ยนเป็น “กำลังขนส่ง”</p>' : ''}
+    ${transitions ? `<p class="report-time">${basis === 'history_latest_transition' ? 'คัดจากรายงานจัดส่ง โดยใช้วันที่เข้าสถานะกำลังขนส่งล่าสุด · ' : ''}วัน–เวลาขนส่งเข้ารับอ้างอิงเวลาใน Timeline ที่ ShipX บันทึกเปลี่ยนเป็น “กำลังขนส่ง”</p>` : ''}
     <p class="report-total"><strong>${number.format(orders.length)}</strong> ออเดอร์</p></header>
     ${channels.map(group => `<section class="order-group"><h2>${group.name}<span>${number.format(group.rows.length)} ออเดอร์</span></h2>
       <div class="order-table"><table class="shipped-orders" aria-label="ออเดอร์ที่จัดส่งแล้ว ${group.name}"><thead><tr><th scope="col">เลขออเดอร์</th><th scope="col">ประเภท</th>${transitions ? '<th scope="col">วัน–เวลาขนส่งเข้ารับ (เวลาไทย)</th>' : ''}</tr></thead>
