@@ -211,11 +211,49 @@ test('reports, cards and links complete even when Timeline is unavailable, with 
   assert.match(reply.text, /Total: 1/); assert.doesNotMatch(reply.text, /รอแอดมิน|กำลังขนส่ง|Timeline/);
   assert.equal(f.store.support.list().total, 0); assert.equal(f.calls.length, 2);
   const job = f.store.db.prepare('SELECT * FROM shipping_scans').get(), view = f.queue.view(job);
-  assert.equal(job.state, 'ready'); assert.equal(job.mode, 'platform_history');
+  assert.equal(job.state, 'ready'); assert.equal(job.mode, 'platform_history_search');
   assert.deepEqual(view.report.orders, [{ orderNo: 'ORDER-2', channel: 'shopee', type: 'B2C' }]);
   const html = renderShippingScan('ABC Logistics', view);
   assert.match(html, /ORDER-2/); assert.doesNotMatch(html, /datetime=|ขนส่งเข้ารับ|กำลังขนส่ง/);
   await f.tick(); assert.equal(f.sent.length, 0);
+});
+
+test('LINE reports use scoped order search for platform entries and return the final card without calling V2 detail', async t => {
+  const f = setup(t, async url => {
+    if (url.pathname === SHIPPING_HISTORY_ENDPOINT) {
+      const response = await history([2], { dateCreated: url.searchParams.get('toDate') }).json();
+      response.data.batches[0].items[0].platformOrderId = 'PLATFORM-2';
+      return Response.json(response);
+    }
+    assert.equal(url.pathname, '/api/v2/Order/search');
+    assert.equal(url.searchParams.get('companyIds'), '101');
+    assert.equal(url.searchParams.get('searchText'), 'PLATFORM-2');
+    return Response.json({ data: { data: [{ ...row(2), platformOrderId: 'PLATFORM-2' }], hasMore: false } });
+  });
+  const reply = await answerCommand({ store: f.store, shipx: f.shipx, shippingReports: f.queue, groupId,
+    text: 'ขอดูรายงานจัดส่งวันนี้หน่อย', actor: 'USER', escalate: true, requestId: 'search-shipping-report' });
+  assert.match(reply.text, /Total: 1/); assert.equal(f.store.support.list().total, 0); assert.equal(f.calls.length, 2);
+  const job = f.store.db.prepare('SELECT * FROM shipping_scans').get(), view = f.queue.view(job);
+  assert.equal(job.state, 'ready'); assert.equal(job.error_endpoint, null);
+  assert.match(renderShippingScan('ABC Logistics', view), /PLATFORM-2/);
+  await f.tick(); assert.equal(f.sent.length, 0);
+});
+
+test('failed report audits and Admin handoffs retain the actual detail endpoint and sanitized field reason', async t => {
+  const f = setup(t, async url => {
+    if (url.pathname === SHIPPING_HISTORY_ENDPOINT) return history([2], { dateCreated: url.searchParams.get('toDate') });
+    assert.equal(url.pathname, '/api/v2/Order/2/detail');
+    return Response.json({ data: { ...row(2), companyId: 202, customerPhone: 'PRIVATE' } });
+  });
+  const reply = await answerCommand({ store: f.store, shipx: f.shipx, shippingReports: f.queue, groupId,
+    text: 'รายงานจัดส่งวันนี้', actor: 'USER', escalate: true, requestId: 'diagnostic-shipping-report' });
+  assert.match(reply.text, /แอดมิน/); assert.equal(f.store.support.list().total, 1);
+  const job = f.store.db.prepare('SELECT * FROM shipping_scans').get();
+  assert.equal(job.error_endpoint, '/api/v2/Order/2/detail'); assert.match(job.error, /company_mismatch/);
+  const audits = f.store.audits().filter(item => item.action === 'report.daily_shipped' && item.outcome === 'upstream_error');
+  assert(audits.length >= 2);
+  for (const audit of audits) { assert.equal(audit.endpoint, job.error_endpoint); assert.match(audit.detail, /company_mismatch/); }
+  assert.doesNotMatch(JSON.stringify(reply), /PRIVATE|company_mismatch/);
 });
 
 test('the fast response budget preserves completed orders and resumes only unfinished work without a timeout retry', async t => {
@@ -264,7 +302,7 @@ test('upgrading cancels old catalog scans but preserves ready links and does not
   store.db.prepare(`INSERT INTO shipping_summary_notifications(group_id,company_id,revision,day,retry_key,payload,attempts,next_attempt)
     VALUES(?,?,?,?,?,'old-payload',2,123)`).run(groupId, 101, group.revision, day, 'scheduled-retry');
   // Recreate the previously deployed schema, before the new source discriminator existed.
-  store.db.exec('ALTER TABLE shipping_scans DROP COLUMN mode'); store.close(); store = null;
+  store.db.exec('ALTER TABLE shipping_scans DROP COLUMN mode; ALTER TABLE shipping_scans DROP COLUMN error_endpoint'); store.close(); store = null;
   store = new Store(filename);
   assert.equal(store.db.prepare('SELECT state FROM shipping_scans WHERE id=?').get(active).state, 'cancelled');
   const saved = store.db.prepare('SELECT * FROM shipping_scans WHERE id=?').get(ready);
@@ -275,30 +313,31 @@ test('upgrading cancels old catalog scans but preserves ready links and does not
   const retry = store.db.prepare('SELECT payload,attempts,next_attempt FROM shipping_summary_notifications').get();
   assert.deepEqual({ ...retry }, { payload: null, attempts: 0, next_attempt: 0 });
   const replacement = queue.request(store.group(groupId), instant);
-  assert.notEqual(replacement.id, active); assert.notEqual(replacement.id, ready); assert.equal(replacement.mode, 'platform_history');
+  assert.notEqual(replacement.id, active); assert.notEqual(replacement.id, ready); assert.equal(replacement.mode, 'platform_history_search');
   store.db.prepare("UPDATE shipping_summary_notifications SET payload='new-payload',attempts=1,next_attempt=456").run();
   store.close(); store = null; store = new Store(filename);
   assert.deepEqual({ ...store.db.prepare('SELECT payload,attempts,next_attempt FROM shipping_summary_notifications').get() },
     { payload: 'new-payload', attempts: 1, next_attempt: 456 });
 });
 
-test('switching from Timeline reports restarts only unsent summaries once and preserves already-sent notifications', t => {
+test('switching report lookup restarts only unsent summaries once and preserves already-sent notifications', t => {
   const directory = mkdtempSync(join(tmpdir(), 'shipx-history-return-'));
-  const filenames = ['pending','failed','sent'].map(state => join(directory, state + '.sqlite'));
+  const scenarios = ['history_latest','platform_history'].flatMap(mode => ['pending','failed','sent'].map(state => ({ mode, state })));
+  const filenames = scenarios.map(({ mode, state }) => join(directory, mode + '-' + state + '.sqlite'));
   let store;
   t.after(() => {
     store?.close();
     for (const filename of filenames) for (const suffix of ['', '-shm', '-wal']) rmSync(filename + suffix, { force: true });
     rmdirSync(directory);
   });
-  for (const [index, state] of ['pending','failed','sent'].entries()) {
+  for (const [index, { mode, state }] of scenarios.entries()) {
     const filename = filenames[index], now = Date.now(), instant = new Date(now);
     const day = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Bangkok' }).format(instant);
     store = new Store(filename); store.seedDemo();
     const group = store.group(groupId);
     const oldId = Number(store.db.prepare(`INSERT INTO shipping_scans(group_id,company_id,revision,day,cutoff,source,state,notify_state,retry_key,created_at,expires_at,mode)
-      VALUES(?,?,?,?,?,'notification','failed','pending','old-scan',?,?,'history_latest')`)
-      .run(groupId, 101, group.revision, day, instant.toISOString(), now, now + 86400000).lastInsertRowid);
+      VALUES(?,?,?,?,?,'notification','failed','pending','old-scan',?,?,?)`)
+      .run(groupId, 101, group.revision, day, instant.toISOString(), now, now + 86400000, mode).lastInsertRowid);
     store.db.prepare(`INSERT INTO shipping_summary_notifications(group_id,day,company_id,revision,retry_key,state,payload,attempts,next_attempt)
       VALUES(?,?,101,?,'old-summary',?,'old-payload',2,123)`).run(groupId, day, group.revision, state);
     store.close(); store = null; store = new Store(filename);

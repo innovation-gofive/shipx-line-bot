@@ -154,7 +154,7 @@ async function answerCommand({ store, shipx, groupId, text, actor = null, questi
         if (!stillAllowed()) return changed();
         const view = shippingReports.view(job);
         audit.reference = `SCAN-${job.id}`;
-        if (view.failed) { shippingReports.useInline(job); throw serviceError('ShipX', SHIPPING_HISTORY_ENDPOINT, job.error || 'shipping_scan_failed'); }
+        if (view.failed) { shippingReports.useInline(job); throw serviceError('ShipX', job.error_endpoint || SHIPPING_HISTORY_ENDPOINT, job.error || 'shipping_scan_failed'); }
         if (view.ready) {
           shippingReports.useInline(job);
           reply = dailyShippedReply(view.report, group.company_name, bangkokTime.format(new Date(job.cutoff)), shipx.config?.origin, shippingReports.link(job));

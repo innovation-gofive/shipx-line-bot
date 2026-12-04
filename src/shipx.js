@@ -33,6 +33,17 @@ function safeText(value, max = 150) { return String(value ?? '').replace(/[\r\n\
 function orderDisplayNo(order) {
   return safeText((typeof order.platformOrderId === 'string' && order.platformOrderId.trim()) || order.orderDocumentNo || order.movementCode || order.orderId);
 }
+function shippingOrderIssue(order, companyId, orderId) {
+  if (!order || typeof order !== 'object' || Array.isArray(order)) return 'missing_order_data';
+  if (!isCompanyId(order.companyId)) return 'missing_company_id';
+  if (order.companyId !== companyId) return 'company_mismatch';
+  if (!isCompanyId(order.orderId)) return 'missing_order_id';
+  if (order.orderId !== orderId) return 'order_mismatch';
+  if (order.expressDelivery != null && typeof order.expressDelivery !== 'boolean') return 'invalid_express_flag';
+  return null;
+}
+const shippingOrderError = (endpoint, diagnostic) => Object.assign(
+  serviceError('ShipX', endpoint, 'shipping_order_access_not_verified'), { diagnostic });
 function publicOrder(order) {
   const documented = orderStatus(order.status);
   const description = typeof order.statusDescription === 'string' ? order.statusDescription.trim() : '';
@@ -449,7 +460,10 @@ class ShipXClient {
         if (!isCompanyId(item.orderId)) throw invalid('shipping_scan_order_not_verified');
         const scanPlatform = shippingChannel(item.platform || batch.platform), prior = orders.get(item.orderId);
         if (prior && prior.scanPlatform !== 'other' && scanPlatform !== 'other' && prior.scanPlatform !== scanPlatform) throw invalid('shipping_channel_conflict');
-        if (!prior || prior.scanPlatform === 'other') orders.set(item.orderId, { companyId, orderId: item.orderId, scanPlatform });
+        const platformOrderId = typeof item.platformOrderId === 'string' ? item.platformOrderId.trim().slice(0, 150) : '';
+        if (!prior || prior.scanPlatform === 'other') orders.set(item.orderId, { companyId, orderId: item.orderId, scanPlatform,
+          ...(prior?.platformOrderId || platformOrderId ? { platformOrderId: prior?.platformOrderId || platformOrderId } : {}) });
+        else if (!prior.platformOrderId && platformOrderId) prior.platformOrderId = platformOrderId;
       }
     }
     return [...orders.values()];
@@ -457,15 +471,55 @@ class ShipXClient {
   async shippingCandidateResult(companyId, candidate, signal) {
     if (candidate.companyId !== companyId) throw serviceError('ShipX', SHIPPING_HISTORY_ENDPOINT, 'order_company_not_verified');
     signal?.throwIfAborted();
-    const { data: order } = await this.get(`/api/v2/Order/${candidate.orderId}/detail`, undefined, signal);
-    if (order?.companyId !== companyId || order.orderId !== candidate.orderId || (order.expressDelivery != null && typeof order.expressDelivery !== 'boolean')) {
-      throw serviceError('ShipX', SHIPPING_HISTORY_ENDPOINT, 'shipping_order_access_not_verified');
+    const endpoint = `/api/v2/Order/${candidate.orderId}/detail`;
+    let order, searched = false;
+    // Marketplace report entries already have the reference used by the working
+    // order-status search. Bind its result to both internal orderId and companyId.
+    if (candidate.platformOrderId) {
+      searched = true;
+      try { order = await this.shippingSearchOrder(companyId, candidate, signal); }
+      catch (error) { if (error.diagnostic !== 'search_order_not_found') throw error; }
+    }
+    if (!order) {
+      try { ({ data: order } = await this.get(endpoint, undefined, signal)); }
+      catch (error) { if (error.statusCode !== 404) throw error; }
+      const issue = shippingOrderIssue(order, companyId, candidate.orderId);
+      // Missing fields (including V2's nullable orderId) can be resolved by scoped
+      // search; mismatched identities and rejected permissions remain errors.
+      if (!searched && ['missing_order_data','missing_company_id','missing_order_id'].includes(issue)) {
+        order = await this.shippingSearchOrder(companyId, candidate, signal);
+      } else if (issue) {
+        throw shippingOrderError(endpoint, issue);
+      }
     }
     const platform = candidate.scanPlatform === 'other' ? shippingChannel(order.shippingPlatform) : candidate.scanPlatform;
     const channel = order.orderType === 1 ? (order.expressDelivery ? 'b2bExpress' : 'b2b') :
       order.orderType !== 0 ? 'unknownType' : order.expressDelivery ? 'express' : platform;
     return { orderNo: orderDisplayNo(order), channel, ...(channel === 'express' ? { platform } : {}),
       type: order.orderType === 1 ? 'B2B' : order.orderType === 0 ? 'B2C' : 'ยังไม่ระบุประเภท' };
+  }
+
+  async shippingSearchOrder(companyId, candidate, signal) {
+    const references = [...new Set([candidate.platformOrderId, String(candidate.orderId)].filter(Boolean))];
+    for (const reference of references) {
+      for (let pageNumber = 1; pageNumber <= 5; pageNumber++) {
+        signal?.throwIfAborted();
+        const { data } = await this.get(SEARCH_ENDPOINT, { searchText: reference, companyIds: companyId, pageNumber, pageSize: 100 }, signal);
+        const rows = data?.data === null && data.hasMore === false ? [] : data?.data;
+        if (!Array.isArray(rows) || rows.length > 100 || typeof data.hasMore !== 'boolean' ||
+            (data.pageNumber != null && data.pageNumber !== pageNumber)) throw shippingOrderError(SEARCH_ENDPOINT, 'search_response_not_verified');
+        const matches = rows.filter(order => order?.orderId === candidate.orderId);
+        if (matches.length > 1) throw shippingOrderError(SEARCH_ENDPOINT, 'search_identity_ambiguous');
+        if (matches.length) {
+          const issue = shippingOrderIssue(matches[0], companyId, candidate.orderId);
+          if (issue) throw shippingOrderError(SEARCH_ENDPOINT, issue);
+          return matches[0];
+        }
+        if (!data.hasMore) break;
+        if (pageNumber === 5) throw shippingOrderError(SEARCH_ENDPOINT, 'search_limit');
+      }
+    }
+    throw shippingOrderError(SEARCH_ENDPOINT, 'search_order_not_found');
   }
 
 }
