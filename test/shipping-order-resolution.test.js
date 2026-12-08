@@ -76,9 +76,9 @@ test('marketplace entries can use verified V2 details if neither search referenc
   assert.equal((await client.dailyShippedOrders(101, cutoff)).total, 1);
 });
 
-test('foreign, ambiguous, malformed and incomplete search results never become customer totals', async () => {
+test('ambiguous, malformed and incomplete search results never become customer totals', async () => {
   const examples = [
-    [() => search([detail(1, { companyId: 202 })]), 'company_mismatch'],
+    [() => search([detail(1, { companyId: null })]), 'missing_company_id'],
     [() => search([detail(1), detail(1)]), 'search_identity_ambiguous'],
     [() => search([detail(1, { expressDelivery: 'true' })]), 'invalid_express_flag'],
     [() => Response.json({ data: {} }), 'search_response_not_verified'],
@@ -91,6 +91,61 @@ test('foreign, ambiguous, malformed and incomplete search results never become c
     });
     await assert.rejects(client.dailyShippedOrders(101, cutoff), { reason: 'shipping_order_access_not_verified', endpoint: SEARCH_ENDPOINT, diagnostic });
   }
+});
+
+test('mixed-company scans exclude only exact foreign orders through detail and scoped search', async () => {
+  for (const withReference of [false, true]) {
+    const calls = [];
+    const client = new ShipXClient(config, async url => {
+      calls.push(url.pathname);
+      if (url.pathname === SHIPPING_HISTORY_ENDPOINT) {
+        assert.equal(url.searchParams.get('companyId'), '14');
+        const value = batch([10, 20], { companyId: 14 });
+        if (withReference) value.items.forEach(item => item.platformOrderId = 'PLATFORM-' + item.orderId);
+        return Response.json({ data: { batches: [value] } });
+      }
+      let id;
+      if (withReference) {
+        assert.equal(url.pathname, SEARCH_ENDPOINT);
+        assert.equal(url.searchParams.get('companyIds'), '14');
+        id = Number(url.searchParams.get('searchText').replace('PLATFORM-', ''));
+      } else {
+        assert(url.pathname.endsWith('/detail'));
+        id = Number(url.pathname.split('/').at(-2));
+      }
+      const order = detail(id, { companyId: id === 20 ? 15 : 14,
+        platformOrderId: id === 20 ? 'FOREIGN-PRIVATE-ORDER' : 'OWNED-ORDER', customerPhone: 'PRIVATE' });
+      return withReference ? search([order]) : Response.json({ data: order });
+    });
+    const report = await client.dailyShippedOrders(14, cutoff);
+    assert.equal(report.total, 1); assert.equal(report.shopee, 1);
+    assert.deepEqual(report.orders.map(order => order.orderNo), ['OWNED-ORDER']);
+    assert.doesNotMatch(JSON.stringify(report), /FOREIGN|PRIVATE|companyId/);
+    assert.equal(calls.length, 3, 'No fallback or extra request for a confirmed foreign order');
+  }
+});
+
+test('an unverified owner or a foreign detail for a different internal ID still blocks completion', async () => {
+  for (const changes of [{ companyId: null }, { companyId: '15' }, { companyId: 0 },
+    { companyId: 15, orderId: 99 }, { companyId: 15, orderId: null }]) {
+    const client = new ShipXClient(config, async url => {
+      if (url.pathname === SHIPPING_HISTORY_ENDPOINT) return history([1]);
+      if (url.pathname === SEARCH_ENDPOINT) return search([]);
+      return Response.json({ data: detail(1, changes) });
+    });
+    await assert.rejects(client.dailyShippedOrders(101, cutoff), { reason: 'shipping_order_access_not_verified' });
+  }
+});
+
+test('the same scan item is included only in its actual owning company report', async () => {
+  const client = new ShipXClient(config, async url => {
+    if (url.pathname === SHIPPING_HISTORY_ENDPOINT) return history([20], { companyId: Number(url.searchParams.get('companyId')) });
+    assert.equal(url.pathname, '/api/v2/Order/20/detail');
+    return Response.json({ data: detail(20, { companyId: 15 }) });
+  });
+  assert.equal((await client.dailyShippedOrders(14, cutoff)).total, 0);
+  const ownerReport = await client.dailyShippedOrders(15, cutoff);
+  assert.equal(ownerReport.total, 1); assert.deepEqual(ownerReport.orders.map(order => order.orderNo), ['ORDER-20']);
 });
 
 test('a missing detail and an empty search fail explicitly instead of returning a zero or partial summary', async () => {

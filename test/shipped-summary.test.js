@@ -43,7 +43,8 @@ test('shipping report batches and per-order ownership must be verified before co
     if(url.pathname===SHIPPING_HISTORY_ENDPOINT)return response({batches:[batch([1],{dateCreated:'2026-11-11T10:00:00+07:00'})]});
     assert(url.pathname.endsWith('/detail'));return response(row(1,{companyId:202}));
   });
-  await assert.rejects(client.dailyShippedOrders(101,cutoff),{reason:'shipping_order_access_not_verified'});
+  const report=await client.dailyShippedOrders(101,cutoff);
+  assert.equal(report.total,0);assert.deepEqual(report.orders,[]);
 });
 
 test('LINE Shopping aliases and Express/B2B keep their report platform artwork after filtering', async () => {

@@ -56,7 +56,7 @@ test('unverifiable current status fails explicitly instead of being silently exc
   const f = fixture({ orders: { 1: { status: '2005' } } });
   assert.equal((await f.client.dailyShippedOrders(101, cutoff)).orders[0].statusCode, 2005);
   const foreign = fixture({ orders: { 1: { companyId: 202, status: 2004 } } });
-  await assert.rejects(foreign.client.dailyShippedOrders(101, cutoff), { reason: 'shipping_order_access_not_verified' });
+  assert.equal((await foreign.client.dailyShippedOrders(101, cutoff)).total, 0);
 });
 
 test('excluded statuses do not require Express classification and a verified empty in-transit report is explicit', async () => {
@@ -90,7 +90,7 @@ test('repeated orders across batches are deduplicated and conflicting known plat
 });
 
 test('company and exact order ownership remain mandatory without Timeline filtering', async () => {
-  for (const order of [{ companyId: 202 }, { orderId: 99 }, { expressDelivery: 'true' }]) {
+  for (const order of [{ companyId: 202, orderId: 99 }, { orderId: 99 }, { expressDelivery: 'true' }]) {
     const f = fixture({ orders: { 1: order } });
     await assert.rejects(f.client.dailyShippedOrders(101, cutoff), { reason: 'shipping_order_access_not_verified' });
     assert.equal(f.calls.length, 2);

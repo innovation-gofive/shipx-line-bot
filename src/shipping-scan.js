@@ -79,10 +79,18 @@ class ShippingScanQueue {
       const candidates = this.store.db.prepare("SELECT * FROM shipping_scan_orders WHERE scan_id=? AND state='pending' ORDER BY order_id DESC LIMIT 8").all(job.id);
       const results = await Promise.allSettled(candidates.map(async row => {
         const orderSignal = AbortSignal.any([this.stopSignal.signal, AbortSignal.timeout(15000), ...(budgetSignal ? [budgetSignal] : [])]);
-        const result = await this.shipx.shippingCandidateResult(job.company_id, JSON.parse(row.metadata), orderSignal);
+        let result, exclusion;
+        try { result = await this.shipx.shippingCandidateResult(job.company_id, JSON.parse(row.metadata), orderSignal); }
+        catch (error) {
+          if (error.reason !== 'shipping_order_outside_company') throw error;
+          exclusion = error;
+        }
         if (!this.allowed(job) || this.stopping) return;
-        this.store.db.prepare("UPDATE shipping_scan_orders SET state='done',result=? WHERE scan_id=? AND order_id=?")
-          .run(result ? JSON.stringify(result) : null, job.id, row.order_id);
+        this.store.transaction(() => {
+          this.store.db.prepare("UPDATE shipping_scan_orders SET state='done',result=? WHERE scan_id=? AND order_id=?")
+            .run(result ? JSON.stringify(result) : null, job.id, row.order_id);
+          if (exclusion) this.audit(job, 'excluded_company', `orderId=${row.order_id}; company_mismatch; excluded from report`, exclusion.endpoint);
+        });
       }));
       const failure = results.find(item => item.status === 'rejected'); if (failure) throw failure.reason;
       if (!this.allowed(job) || this.stopping) return;

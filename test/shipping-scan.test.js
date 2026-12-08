@@ -132,16 +132,48 @@ test('a slow scheduled scan completes beyond the 15-minute trigger window withou
   await scheduler.tick(); assert.equal(f.sent.length, 1);
 });
 
-test('cross-company or unverifiable results fail visibly without claiming a partial report is complete', async t => {
+test('unverifiable results fail visibly without claiming a partial report is complete', async t => {
   const f = setup(t, async url => {
     if(url.pathname === SHIPPING_HISTORY_ENDPOINT) return history([1,2]);
     const id=Number(url.pathname.split('/').at(-2));
-    assert(url.pathname.endsWith('/detail')); return Response.json({data:{...row(id),companyId:id===1?101:202}});
+    assert(url.pathname.endsWith('/detail')); return Response.json({data:{...row(id),orderId:id===1?1:99,companyId:id===1?101:202}});
   });
   const job = f.queue.request(f.store.group(groupId), cutoff);
   assert.equal((await f.drain(job.id)).state, 'failed');
   const view = f.queue.view(f.queue.get(job.id)); assert.equal(view.ready, false);
   const html = renderShippingScan('ABC', view); assert.match(html, /ยังรวบรวมรายงานไม่ครบ/); assert.doesNotMatch(html, /ยอดรวมสุดท้าย.*0/);
+});
+
+test('interactive and scheduled scans finish with only owned orders and audit foreign exclusions once', async t => {
+  for (const source of ['reply', 'notification']) {
+    const f = setup(t, async url => {
+      if (url.pathname === SHIPPING_HISTORY_ENDPOINT) return history([1,2]);
+      const id = Number(url.pathname.split('/').at(-2));
+      assert(url.pathname.endsWith('/detail'));
+      return Response.json({ data: { ...row(id), companyId: id === 1 ? 101 : 202,
+        ...(id === 2 ? { platformOrderId: 'FOREIGN-ORDER', customerPhone: 'PRIVATE' } : {}) } });
+    });
+    const current = f.store.group(groupId);
+    f.store.mapGroup(groupId, { companyId: 101, active: true, orderEnabled: true, reportEnabled: true,
+      shippingSummaryEnabled: true, revision: current.revision, name: current.name }, 'admin');
+    const group = f.store.group(groupId);
+    const job = f.queue.request(group, cutoff, source, source === 'reply', 'USER', 'รายงานจัดส่ง');
+    assert.equal((await f.drain(job.id)).state, 'ready');
+    const view = f.queue.view(f.queue.get(job.id));
+    assert.equal(view.checked, 2); assert.equal(view.report.total, 1);
+    assert.deepEqual(view.report.orders.map(order => order.orderNo), ['ORDER-1']);
+    assert.equal(f.store.support.list().total, 0);
+    const exclusion = f.store.audits().filter(item => item.outcome === 'excluded_company');
+    assert.equal(exclusion.length, 1); assert.equal(exclusion[0].company_id, 101);
+    assert.equal(exclusion[0].endpoint, '/api/v2/Order/2/detail');
+    assert.match(exclusion[0].detail, /orderId=2; company_mismatch/);
+    const saved = f.store.db.prepare('SELECT state,result FROM shipping_scan_orders WHERE scan_id=? AND order_id=2').get(job.id);
+    assert.equal(saved.state, 'done'); assert.equal(saved.result, null);
+    if (source === 'notification') assert.equal(f.queue.scheduled(group, cutoff).total, 1);
+    else { assert.equal(f.sent.length, 1); assert.match(f.sent[0][1].altText, /1 ออเดอร์/); }
+    assert.doesNotMatch(JSON.stringify({ view, audits: f.store.audits(), sent: f.sent }) + renderShippingScan('ABC', view), /FOREIGN-ORDER|PRIVATE/);
+    await f.tick(); assert.equal(f.store.audits().filter(item => item.outcome === 'excluded_company').length, 1);
+  }
 });
 
 test('LINE retries the completed card with the same link, payload and retry key', async t => {
@@ -282,7 +314,7 @@ test('failed report audits and Admin handoffs retain the actual detail endpoint 
   const f = setup(t, async url => {
     if (url.pathname === SHIPPING_HISTORY_ENDPOINT) return history([2], { dateCreated: url.searchParams.get('toDate') });
     assert.equal(url.pathname, '/api/v2/Order/2/detail');
-    return Response.json({ data: { ...row(2), companyId: 202, customerPhone: 'PRIVATE' } });
+    return Response.json({ data: { ...row(2), orderId: 99, companyId: 202, customerPhone: 'PRIVATE' } });
   });
   const reply = await answerCommand({ store: f.store, shipx: f.shipx, shippingReports: f.queue, groupId,
     text: 'รายงานจัดส่งวันนี้', actor: 'USER', escalate: true, requestId: 'diagnostic-shipping-report' });

@@ -75,12 +75,13 @@ test('historical reports use the requested batch date without requesting transit
   const report=await client.dailyShippedOrders(companyId,now,undefined,1);assert.equal(report.date,'2026-11-26');assert.equal(report.total,1);assert.equal(report.shopee,1);assert.equal(calls.length,2);
 });
 
-test('another company detail is rejected before shipping totals are exposed',async()=>{
+test('an exactly identified order owned by another company is excluded from shipping totals',async()=>{
   const client=new ShipXClient({...config,shipxApiKey:'test-key'},async url=>{
     if(url.pathname===SHIPPING_HISTORY_ENDPOINT)return history([1],{dateCreated:'2026-11-27T09:00:00+07:00'});
     assert(url.pathname.endsWith('/detail'));return Response.json({data:detail(1,{companyId:202})});
   });
-  await assert.rejects(client.dailyShippedOrders(companyId,new Date('2026-11-27T15:00:00+07:00')),{reason:'shipping_order_access_not_verified'});
+  const report=await client.dailyShippedOrders(companyId,new Date('2026-11-27T15:00:00+07:00'));
+  assert.equal(report.total,0);assert.deepEqual(report.orders,[]);
 });
 
 test('customer shipping replies use the past shipping date instead of changing to OrderDate overview',async t=>{

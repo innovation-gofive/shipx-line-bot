@@ -43,6 +43,17 @@ function shippingOrderIssue(order, companyId, orderId) {
 }
 const shippingOrderError = (endpoint, diagnostic) => Object.assign(
   serviceError('ShipX', endpoint, 'shipping_order_access_not_verified'), { diagnostic });
+function verifyShippingOrder(order, companyId, orderId, endpoint) {
+  const issue = shippingOrderIssue(order, companyId, orderId);
+  if (!issue) return;
+  // A scan batch can contain an order owned by another company. Only exclude it
+  // when the API confirms the exact internal ID and a valid, different owner.
+  // Missing ownership or an unrelated detail response must still fail closed.
+  if (issue === 'company_mismatch' && order.orderId === orderId && isCompanyId(orderId)) {
+    throw Object.assign(serviceError('ShipX', endpoint, 'shipping_order_outside_company'), { diagnostic: issue });
+  }
+  throw shippingOrderError(endpoint, issue);
+}
 function publicOrder(order) {
   const documented = orderStatus(order.status);
   const description = typeof order.statusDescription === 'string' ? order.statusDescription.trim() : '';
@@ -434,7 +445,10 @@ class ShipXClient {
     const signal = AbortSignal.any([deadline, stop.signal, ...(cancel ? [cancel] : [])]);
     try {
       const orders = await this.shippingCandidates(companyId, now, signal);
-      const results = await mapShippingHistory(orders, order => this.shippingCandidateResult(companyId, order, signal));
+      const results = await mapShippingHistory(orders, async order => {
+        try { return await this.shippingCandidateResult(companyId, order, signal); }
+        catch (error) { if (error.reason !== 'shipping_order_outside_company') throw error; return null; }
+      });
       summary.orders = results.filter(Boolean);
     } catch (error) {
       stop.abort();
@@ -504,9 +518,7 @@ class ShipXClient {
       if (!searched && ['missing_order_data','missing_company_id','missing_order_id'].includes(issue)) {
         order = await this.shippingSearchOrder(companyId, candidate, signal);
         resolvedEndpoint = SEARCH_ENDPOINT;
-      } else if (issue) {
-        throw shippingOrderError(endpoint, issue);
-      }
+      } else verifyShippingOrder(order, companyId, candidate.orderId, endpoint);
     }
     const status = typeof order.status === 'string' && /^\d{1,9}$/.test(order.status) ? Number(order.status) : order.status;
     if (!Number.isSafeInteger(status) || status < 1) throw Object.assign(
@@ -532,8 +544,7 @@ class ShipXClient {
         const matches = rows.filter(order => order?.orderId === candidate.orderId);
         if (matches.length > 1) throw shippingOrderError(SEARCH_ENDPOINT, 'search_identity_ambiguous');
         if (matches.length) {
-          const issue = shippingOrderIssue(matches[0], companyId, candidate.orderId);
-          if (issue) throw shippingOrderError(SEARCH_ENDPOINT, issue);
+          verifyShippingOrder(matches[0], companyId, candidate.orderId, SEARCH_ENDPOINT);
           return matches[0];
         }
         if (!data.hasMore) break;
