@@ -8,6 +8,8 @@
   { "question": "ออเดอร์วันนี้ที่ต้องส่งมีเท่าไหร่ แล้วตอนนี้แพ็คไปเท่าไหร่", "expected": { "type": "shipping", "days": 1 } },
   { "question": "ออเดอร์ที่กำหนดส่งวันนี้แต่ยังแพ็คไม่เสร็จ", "expected": { "type": "shipping_issues", "days": 1 } },
   { "question": "ภาพรวมออเดอร์วันนี้", "expected": { "type": "overview", "days": 1 } },
+  { "question": "มอนิเตอร์ออเดอร์", "expected": { "type": "overview", "days": 3 } },
+  { "question": "มอนิเตอร์ออเดอร์วันนี้", "expected": { "type": "overview", "days": 1 } },
   { "question": "ส่งสรุปงานที่จัดส่งรายวัน", "expected": { "type": "daily_shipped", "days": 1 } },
   { "question": "ขอรายงานจัดส่งวันนี้", "expected": { "type": "daily_shipped", "days": 1 } },
   { "question": "สรุปออเดอร์ย้อนหลัง 2 วัน", "expected": { "type": "overview", "days": 3 } },

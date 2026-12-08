@@ -35,6 +35,41 @@ body{background:var(--shiny-bg);color:var(--shiny-navy)}
 .schedule-tags{display:flex;flex-direction:column;gap:4px;margin-top:7px;font-size:10px;color:#93630b}
 @media(max-width:900px){.workspace-intro{align-items:flex-start;flex-direction:column;padding:21px}.stat{padding:17px}.setting-row{font-size:12px}}
 
+/* Shiny portraits share a local asset across the admin workspace. */
+.shiny-portrait{display:block;object-fit:cover;flex-shrink:0;background:#172c49}
+.shiny-brand{width:46px;height:46px;border-radius:15px;border:1px solid #ffd36c70;box-shadow:0 3px 12px #07142630}
+.workspace-welcome{display:flex;align-items:center;gap:22px;min-width:0}
+.workspace-welcome>div{min-width:0}
+.shiny-welcome{width:100px;height:100px;border-radius:25px;border:2px solid #ffd36c70;box-shadow:0 8px 24px #0b193b40}
+.workspace-intro .workspace-links{flex-shrink:0;justify-content:flex-end;max-width:220px}
+.shiny-tester{width:40px;height:40px;border-radius:13px;border:1px solid #f0d99e}
+.tester-head{gap:12px;margin-bottom:12px}
+.login-mascot{display:flex;align-items:center;gap:24px;margin-top:28px}
+.shiny-login{width:168px;height:168px;border-radius:32px;border:2px solid #ffd36c80;box-shadow:0 12px 35px #081b3a60}
+.shiny-greeting{display:block;color:#ffd36c;font-size:18px;font-weight:650;margin-bottom:7px}
+.login-mascot p{font-size:12px;line-height:1.9;color:#c4d0df}
+.login-story .flow-demo{margin-top:28px}
+@media(max-width:1100px){
+  .workspace-intro{align-items:flex-start;flex-direction:column}
+  .workspace-intro .workspace-links{max-width:none;justify-content:flex-start}
+  .login-mascot{gap:17px}
+  .shiny-login{width:130px;height:130px;border-radius:27px}
+  .shiny-greeting{font-size:16px}
+}
+@media(max-width:760px){
+  .shiny-brand{width:40px;height:40px;border-radius:13px}
+  .workspace-welcome{gap:14px;align-items:flex-start}
+  .shiny-welcome{width:72px;height:72px;border-radius:20px}
+  .workspace-welcome h2{font-size:19px;line-height:1.5}
+  .workspace-welcome p{font-size:12px}
+  .workspace-intro .workspace-links{width:100%;gap:8px}
+  .workspace-intro .workspace-links .btn{white-space:normal;text-align:left}
+  .login-mascot{margin-top:22px;gap:18px}
+  .shiny-login{width:104px;height:104px;border-radius:24px}
+  .login-mascot p{font-size:11px}
+  .shiny-greeting{font-size:15px}
+}
+
 /* Admin attention and human support desk. */
 [hidden]{display:none!important}
 .attention-banner{display:flex;align-items:center;justify-content:space-between;gap:18px;padding:17px 20px;border:1px solid #efd592;border-left:4px solid #eab34a;border-radius:14px;background:#fff8e7;margin-bottom:18px;font-size:13px;color:#78551a}

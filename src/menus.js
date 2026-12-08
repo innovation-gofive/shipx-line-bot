@@ -2,7 +2,8 @@ const { card } = require('./replies');
 const { permittedCapabilities } = require('./capabilities');
 const { TIMELINE_MAX_PAGES } = require('./order-timeline');
 const choices = [
-  { key: 'orders', label: 'มอนิเตอร์ออเดอร์', command: 'ภาพรวมออเดอร์วันนี้', permission: 'report_enabled' },
+  { key: 'orders', label: 'มอนิเตอร์ออเดอร์', command: 'มอนิเตอร์ออเดอร์', permission: 'report_enabled' },
+  { key: 'orders_today', label: 'มอนิเตอร์ออเดอร์วันนี้', command: 'มอนิเตอร์ออเดอร์วันนี้', permission: 'report_enabled' },
   { key: 'stock', label: 'ภาพรวมสต็อก', command: 'ภาพรวมสต็อก', permission: 'stock_enabled' },
   { key: 'delivery', label: 'รายงานการจัดส่ง', command: 'รายงานการจัดส่งวันนี้', permission: 'report_enabled' },
   { key: 'reorder', label: 'สินค้าใกล้หมด', command: 'สต็อกไหนถึงจุด reorder', permission: 'stock_enabled' },
@@ -33,7 +34,7 @@ function questionExamplesReply(store, group) {
   const examples = {
     order_enabled: ['Shiny สถานะออเดอร์ SO001', 'Shiny ขอไทม์ไลน์ออเดอร์ SO001'],
     stock_enabled: ['Shiny ภาพรวมสต็อก', 'Shiny เช็กสต็อก SKU001', 'Shiny สต็อกไหนถึงจุด Reorder'],
-    report_enabled: ['Shiny ภาพรวมออเดอร์วันนี้', 'Shiny วันนี้ต้องส่งกี่ออเดอร์ แพ็คแล้วเท่าไหร่', 'Shiny รายงานการจัดส่งวันนี้', 'Shiny รายงานยอดขายวันนี้'],
+    report_enabled: ['Shiny มอนิเตอร์ออเดอร์', 'Shiny มอนิเตอร์ออเดอร์วันนี้', 'Shiny วันนี้ต้องส่งกี่ออเดอร์ แพ็คแล้วเท่าไหร่', 'Shiny รายงานการจัดส่งวันนี้', 'Shiny รายงานยอดขายวันนี้'],
   };
   const allowed = permittedCapabilities(group);
   const reply = card('📘 ตัวอย่างคำถาม', 'เรียก Shiny แล้วพิมพ์ตามตัวอย่างได้เลยจ้าาา',
@@ -80,7 +81,7 @@ function relatedChoices(type) {
 }
 
 const quickChoices = [
-  { key: 'orders', label: '📦 Order', displayText: 'ขอดูมอนิเตอร์ออเดอร์ของวันนี้' },
+  { key: 'orders_today', label: '📦 Order', displayText: 'ขอดูมอนิเตอร์ออเดอร์ของวันนี้' },
   { key: 'stock', label: '📊 Stock', displayText: 'ขอดูมอนิเตอร์สต็อกตอนนี้' },
   { key: 'delivery', label: '🚚 Report', displayText: 'ขอดูรายงานการจัดส่งวันนี้' },
   { key: 'help', label: '💡 Help', displayText: 'ขอดูตัวอย่างคำถามสำหรับใช้งาน Shiny' },

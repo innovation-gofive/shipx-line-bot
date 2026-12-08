@@ -91,7 +91,7 @@ function parseCommand(text) {
   if (timelineWords.test(clean) && !stockWords.test(clean)) return route('order_timeline', clean, refs);
   if ((stockWords.test(clean) || /reorder/i.test(clean)) && lowStockWords.test(clean) && !refs.length) return { type: 'stock_reorder' };
   if (stockWords.test(clean) && !refs.length) return { type: 'stock_overview' };
-  if (/^(?:มอนิเตอร์|monitor)(?:ออเดอร์|คำสั่งซื้อ| orders?)?(?:หน่อย|ครับ|ค่ะ|ได้ไหม|บ้าง|\s)*$/i.test(clean)) return { type: 'overview', days: 1 };
+  if (/^(?:ขอ(?:ดู)?|ช่วย(?:ดู)?|ดู)?\s*(?:มอนิเตอร์|monitor)(?:\s*(?:ออเดอร์|คำสั่งซื้อ|orders?))?(?:\s*(?:ของ|วันนี้|เมื่อวาน(?:ซืน)?|ย้อนหลัง|ล่าสุด|today|yesterday|last|[23]|วัน|days?|ให้หน่อย|หน่อย|ครับ|ค่ะ|ได้ไหม|บ้าง))*$/i.test(clean)) return route('overview', clean, refs);
   if (!refs.length && /คืบหน้า.*แพ[็คก]|แพ[็คก].*(?:กี่|เท่าไหร่|เท่าไร|เสร็จ)/i.test(clean)) return route(issueWords.test(clean) ? 'shipping_issues' : 'shipping', clean, refs);
   if ((stockWords.test(clean) || /บาร์โค้ด|\bbarcode\b/i.test(clean)) && !orderWords.test(clean)) return route('stock', clean, refs);
   if (salesWords.test(clean) && !stockWords.test(clean)) return route('sales', clean, refs);
