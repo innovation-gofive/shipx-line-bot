@@ -23,8 +23,13 @@ test('help and text greetings carry native Quick Reply actions filtered by every
   const { store, map, ask } = setup(t);
   for (let mask = 0; mask < 8; mask++) {
     const group = map({ orderEnabled: !!(mask & 1), stockEnabled: !!(mask & 2), reportEnabled: !!(mask & 4) });
-    for (const text of ['help', 'สวัสดี', 'แนะนำตัว']) {
+    for (const text of ['', 'help', 'สวัสดี', 'แนะนำตัว']) {
       const reply = await ask(text, {}), labels = actions(reply).map(action => action.label);
+      if (!text) {
+        assert.equal(reply.message.type, 'text');
+        assert.equal(reply.text, 'Shiny มาแล้วว 💛 มีอะไรให้ช่วยมั้ยจ้าาา');
+        assert.equal(reply.message.contents, undefined);
+      }
       assert.deepEqual(labels, [...(mask & 4 ? ['📦 Order'] : []), ...(mask & 2 ? ['📊 Stock'] : []), ...(mask & 4 ? ['🚚 Report'] : []), '💡 Help']);
       for (const item of items(reply)) {
         assert.equal(item.type, 'action'); assert.equal(item.action.type, 'postback'); assert(item.action.label.length <= 20);
@@ -111,6 +116,18 @@ test('only a genuine mention or calling Shiny by name admits a message, and expi
   store.db.prepare('UPDATE bot_actions SET expires_at=? WHERE token_hash=?').run(Date.now() - 1, hash);
   await post([{ webhookEventId: 'expired', timestamp: Date.now(), replyToken: 'expired', type: 'postback', source: { type: 'group', groupId }, postback: { data } }]);
   assert.equal(sent.length, 1); assert.equal(apiCalls, 0);
+  const mentionOnly = message('mention-only', '@Shiny');
+  mentionOnly.message.mention = { mentionees: [{ type: 'user', isSelf: true, index: 0, length: 6 }] };
+  await post([message('name-only', 'shiny'), message('typed-tag-only', '@Shiny'), message('name-with-spaces', ' Shiny  '), mentionOnly]);
+  assert.equal(sent.length, 5);
+  for (const reply of sent.slice(1)) {
+    assert.equal(reply.type, 'text');
+    assert.equal(reply.text, 'Shiny มาแล้วว 💛 มีอะไรให้ช่วยมั้ยจ้าาา');
+    assert.equal(reply.contents, undefined);
+    assert(reply.quickReply);
+  }
+  assert.equal(apiCalls, 0);
+  assert.equal(store.support.list().total, 0);
 });
 
 test('LINE receives Quick Reply on both text and Flex messages without additional configuration', async t => {

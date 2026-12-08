@@ -19,7 +19,7 @@ test('every customer card has the mapped company in its header, including Help, 
   const store = setup(t), company = store.group(groupId).company_name, shipx = new ShipXClient({ ...config, demo: true });
   for (const text of ['order SO001', 'order SO001 timeline', 'เช็กสต็อก SKU001', 'ภาพรวมสต็อก', 'สต็อกไหนถึงจุด Reorder',
     'ภาพรวมออเดอร์วันนี้', 'รายงานยอดขายวันนี้', 'วันนี้ต้องส่งกี่ออเดอร์ แพ็คแล้วเท่าไหร่', 'ออเดอร์ที่กำหนดส่งวันนี้ยังแพ็คไม่เสร็จ',
-    'รายงานการจัดส่งวันนี้', 'help', '', 'ฝากถึง admin กรุณาตรวจออเดอร์']) {
+    'รายงานการจัดส่งวันนี้', 'help', 'ฝากถึง admin กรุณาตรวจออเดอร์']) {
     const reply = await answerCommand({ store, shipx, groupId, text }); check(reply.message, company);
   }
   const handoff = await answerCommand({ store, groupId, text: 'order SO001', shipx: { findOrder: async () => { throw new Error('Unavailable'); } } });

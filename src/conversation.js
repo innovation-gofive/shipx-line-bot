@@ -7,6 +7,7 @@ const template = (value, fields) => value.replace(/\{(\w+)\}/g, (_, key) => fiel
 function conversationReply({ text, group, userId, store }) {
   if (typeof text !== 'string') return null;
   const clean = text.trim().replace(/[?!！？。]+$/u, '').trim();
+  if (!clean) return template(persona.summonTemplate, { botName: persona.name });
   const companyName = typeof group.company_name === 'string' ? group.company_name.replace(/[\x00-\x1f\x7f]/g, ' ').trim().slice(0, 150).toWellFormed() : '';
   const companyScope = companyName ? `ดูแลข้อมูลของ ${companyName}` : 'ยังยืนยันชื่อบริษัทของกลุ่มนี้ไม่ได้ ให้แอดมินตรวจการผูกบริษัทก่อน';
   const capabilities = permittedCapabilities(group);
