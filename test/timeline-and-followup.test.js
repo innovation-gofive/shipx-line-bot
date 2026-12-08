@@ -183,15 +183,47 @@ test('issue-report HTTP links expire and revoke, independently of daily shipped 
   map({ alertsEnabled: true, shippingSummaryEnabled: false });
   const issue = (source, at = now) => shippingIssuesLink(store, store.group(groupId), report, '14:30', config.origin, at, source);
   const reply = issue('reply'), notification = issue('notification');
+  const packing = shippingIssuesLink(store, store.group(groupId), report, '14:30', config.origin, now, 'reply', 'unpacked');
   const { app, worker } = await createApp({ config, store, shipx: {}, line: {} });
   const server = app.listen(0, '127.0.0.1'); await new Promise(resolve => server.once('listening', resolve));
   t.after(async () => { await worker.stop(); await new Promise(resolve => server.close(resolve)); });
   const open = link => fetch(`http://127.0.0.1:${server.address().port}/shipping-orders`, { method: 'POST', headers: { Authorization: 'Bearer ' + new URL(link).hash.slice(1) } });
   let response = await open(notification); assert.equal(response.status, 200); assert.match(await response.text(), /ออเดอร์ที่ต้องติดตาม/);
+  response = await open(packing); assert.equal(response.status, 200); assert.match(await response.text(), /ออเดอร์ที่ยังแพ็คไม่เสร็จ/);
   assert.equal((await open(issue('reply', now - 86400001))).status, 404);
   map({ alertsEnabled: true, shippingSummaryEnabled: false }); assert.equal((await open(notification)).status, 200);
-  map({ alertsEnabled: false }); assert.equal((await open(notification)).status, 404); assert.equal((await open(reply)).status, 200);
-  map({ reportEnabled: false }); assert.equal((await open(reply)).status, 404);
+  map({ alertsEnabled: false }); assert.equal((await open(notification)).status, 404); assert.equal((await open(reply)).status, 200); assert.equal((await open(packing)).status, 200);
+  map({ reportEnabled: false }); assert.equal((await open(reply)).status, 404); assert.equal((await open(packing)).status, 404);
+});
+
+test('packing progress links contain exactly the unpacked total after AI layout, excluding unknown and ready orders', async t => {
+  const { store } = setup(t), report = await issuesReport();
+  let calls = 0;
+  const reply = await answerCommand({ store, groupId, text: 'ความคืบหน้าแพ็ค',
+    shipx: { config, shippingProgress: async companyId => { assert.equal(companyId, 101); calls++; return report; } },
+    present: async (card, { type }) => ({ reply: generated(card, type), outcome: 'generated' }) });
+  const link = reply.message.contents.body.contents.find(component => component.action?.type === 'uri');
+  assert.match(link.text, /ยังแพ็คไม่เสร็จ \(13\)/);
+  assert.equal(calls, 1);
+  const token = new URL(link.action.uri).hash.slice(1), snapshot = store.shippingReport(token);
+  const rows = Object.values(snapshot.orders.items).flat();
+  assert.equal(snapshot.orders.filter, 'unpacked');
+  assert.equal(snapshot.day, report.date);
+  assert.equal(rows.length, report.toPack);
+  assert(rows.some(row => row.orderNo === 'FOLLOW-13'));
+  assert(rows.every(row => row.stage === 'notReady'));
+  assert(!rows.some(row => ['FOLLOW-14', 'FOLLOW-15'].includes(row.orderNo)));
+  assert.doesNotMatch(JSON.stringify(snapshot), /PRIVATE/);
+  assert.match(renderShippingReport(snapshot), /ออเดอร์ที่ยังแพ็คไม่เสร็จ/);
+  assert.equal(store.shippingReport(token, Date.now() + 86400001), null);
+});
+
+test('packing links are omitted when no unpacked orders exist or the detailed list does not reconcile', async t => {
+  const { store } = setup(t), report = await issuesReport(), group = store.group(groupId);
+  for (const toPack of [0, report.toPack + 1]) {
+    assert.equal(shippingIssuesLink(store, group, { ...report, toPack }, '14:30', config.origin, Date.now(), 'reply', 'unpacked'), undefined);
+  }
+  assert.equal(store.db.prepare('SELECT COUNT(*) n FROM shipping_reports').get().n, 0);
 });
 
 test('scheduled issue alerts persist one full snapshot and the same link across retries', async t => {
@@ -212,10 +244,10 @@ test('scheduled issue alerts persist one full snapshot and the same link across 
 
 test('mapping changes during history or issue queries discard results before minting links or actions', async t => {
   const { store, map } = setup(t), report = await issuesReport();
-  for (const type of ['timeline', 'issues']) {
+  for (const type of ['timeline', 'issues', 'packing']) {
     const shipx = type === 'timeline' ? { orderTimeline: async () => { map({}); return { outcome: 'found', order: { orderNo: reference, status: 'กำลังแพ็คสินค้า' }, events: Array.from({ length: 15 }, (_, i) => event(i + 1)) }; } } :
       { config, shippingProgress: async () => { map({}); return report; } };
-    const reply = await answerCommand({ store, shipx, groupId, text: type === 'timeline' ? `order ${reference} timeline` : 'ออเดอร์ที่กำหนดส่งวันนี้ยังแพ็คไม่เสร็จ' });
+    const reply = await answerCommand({ store, shipx, groupId, text: type === 'timeline' ? `order ${reference} timeline` : type === 'packing' ? 'ความคืบหน้าแพ็ค' : 'ออเดอร์ที่กำหนดส่งวันนี้ยังแพ็คไม่เสร็จ' });
     assert.match(reply.text, /การตั้งค่ากลุ่มเปลี่ยน/);
   }
   assert.equal(store.db.prepare('SELECT COUNT(*) n FROM shipping_reports').get().n, 0);

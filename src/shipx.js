@@ -65,6 +65,10 @@ function reportDates(days, now = new Date(), offset = 0) {
   const today = Date.parse(bangkokDay.format(now) + 'T00:00:00Z');
   return Array.from({ length: days }, (_, i) => new Date(today - (offset + i) * 86400000).toISOString().slice(0, 10));
 }
+function orderCutoffRange(date) {
+  const previous = new Date(Date.parse(date + 'T00:00:00Z') - 86400000).toISOString().slice(0, 10);
+  return { from: previous + 'T14:00:00+07:00', to: date + 'T13:59:59.999+07:00' };
+}
 function echoedDay(value) {
   if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}(?:T|$)/.test(value)) return null;
   const zoned = /(?:Z|[+-]\d{2}:\d{2})$/i.test(value);
@@ -297,15 +301,15 @@ class ShipXClient {
         return { ...dailySummary(date, orders.length, [...counts].map(([statusCode, count]) => ({ statusCode, count }))), cutoff: '14:00' };
       } catch (listError) {
         try {
-          const fromDate = date + 'T00:00:00+07:00', toDate = date + 'T13:59:59.999+07:00';
+          const { from: fromDate, to: toDate } = orderCutoffRange(date);
           const json = await this.get(DAILY_ENDPOINT, { companyIds: companyId, fromDate, toDate }, AbortSignal.timeout(12000));
           const report = Array.isArray(json.appliedCompanyIds) ? json : json.data;
           verifiedCompany(report, companyId);
-          verifyDates(report, date, date);
           // A whole-day aggregate cannot prove the customer's 14:00 order cutoff.
           if (scanTimestamp(report.fromDate) !== Date.parse(fromDate) || scanTimestamp(report.toDate) !== Date.parse(toDate)) {
             throw serviceError('ShipX', DAILY_ENDPOINT, 'order_cutoff_not_verified');
           }
+          verifyDates(report, fromDate.slice(0, 10), date);
           return { ...dailySummary(date, report.totalOrders, report.statusBreakdown, report.cancelledOrders), cutoff: '14:00' };
         } catch (reportError) {
           throw serviceError('ShipX', `${SHIPPING_ENDPOINT} + ${DAILY_ENDPOINT}`, `list ${failureReason(listError)} / daily ${failureReason(reportError)}`);
@@ -348,7 +352,7 @@ class ShipXClient {
   async listOrdersForDate(companyId, date, dateField, cancel, beforeTime) {
     await ensureCompanyAccess(this,companyId,cancel);
     if (beforeTime && (beforeTime !== '14:00' || dateField !== 'orderDate')) throw new Error('Unsupported order cutoff');
-    const from = date + 'T00:00:00+07:00', to = date + (beforeTime ? 'T13:59:59.999+07:00' : 'T23:59:59.999+07:00');
+    const { from, to } = beforeTime ? orderCutoffRange(date) : { from: date + 'T00:00:00+07:00', to: date + 'T23:59:59.999+07:00' };
     const range = dateField === 'shippingDate' ? { shippingStartDate: from, shippingEndDate: to } : { startDate: from, endDate: to };
     const deadline = AbortSignal.timeout(14000), ids = new Set(), orders = [];
     const signal = cancel ? AbortSignal.any([deadline, cancel]) : deadline;
@@ -367,7 +371,8 @@ class ShipXClient {
       for (const order of rows) {
         if (order?.companyId !== companyId) throw error('order_company_not_verified');
         if (!isCompanyId(order.orderId) || ids.has(order.orderId)) throw error('order_identity_not_verified');
-        if (echoedDay(order[dateField]) !== date) throw error('order_date_not_verified');
+        const orderDay = echoedDay(order[dateField]);
+        if (orderDay !== date && (!beforeTime || orderDay !== from.slice(0, 10))) throw error('order_date_not_verified');
         if (beforeTime && !Number.isFinite(scanTimestamp(order[dateField]))) throw error('order_time_not_verified');
         if (!Number.isSafeInteger(order.status)) throw error('order_status_not_verified');
         ids.add(order.orderId);
@@ -376,7 +381,7 @@ class ShipXClient {
       }
       if (!hasMore) {
         if (totalCount !== undefined && totalCount !== orders.length) throw error('incomplete_order_list');
-        return beforeTime ? orders.filter(order => order.orderedAt <= Date.parse(to)) : orders;
+        return beforeTime ? orders.filter(order => order.orderedAt >= Date.parse(from) && order.orderedAt <= Date.parse(to)) : orders;
       }
       if (!rows.length) break;
     }

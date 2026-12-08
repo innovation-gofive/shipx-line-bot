@@ -148,8 +148,8 @@ function orderTimelineReply(result, companyName, page = 0) {
 }
 
 // Add after AI presentation, which reconstructs a card from verified sections.
-function addShippingIssuesLink(reply, url) {
-  if (url) reply.message.contents.body.contents.push(text('ดูออเดอร์ที่ต้องติดตามทั้งหมด ›', {
+function addShippingIssuesLink(reply, url, label = 'ดูออเดอร์ที่ต้องติดตามทั้งหมด ›') {
+  if (url) reply.message.contents.body.contents.push(text(label, {
     size: 'xs', color: accent, align: 'center', margin: 'sm',
     action: { type: 'uri', label: 'ดูออเดอร์ทั้งหมด', uri: url },
   }));
@@ -194,14 +194,17 @@ function stockReply(stock) {
 }
 
 function overviewReply(days, offset = 0) {
+  const entries = days.map((day, index) => ({ day, offset: offset + index })).filter(({ day, offset: dayOffset }) =>
+    days.length === 1 || dayOffset === 0 || day.unpacked || (day.problems ?? day.attention) || day.unknown);
+  days = entries.map(entry => entry.day);
   const hasPending = days.some(d => d.unpacked || d.awaitingShipment || d.attention);
   const hasUnknown = days.some(d => d.unknown);
   const status = hasPending ? 'ยังมีออเดอร์ที่ต้องดำเนินการค่ะ' :
     hasUnknown ? 'มีบางออเดอร์ที่ยังแยกสถานะไม่ได้ค่ะ' : 'ไม่พบออเดอร์ค้างในสถานะที่ตรวจได้ค่ะ';
   const dayLabels = ['วันนี้', 'เมื่อวาน', 'สองวันก่อน'];
-  const subtitle = days.length === 1 ? `${dayLabels[offset]} · ${dateLabel(days[0].date)}` : 'สรุปออเดอร์ก่อน 14:00 น. รายวัน';
+  const subtitle = days.length === 1 ? `รอบจัดส่ง${dayLabels[entries[0].offset]} · ${dateLabel(days[0].date)}` : 'สรุปออเดอร์ตามรอบจัดส่ง · ตัดรอบ 14:00 น.';
   const sections = days.map((day, i) => ({
-    heading: days.length > 1 ? `${dayLabels[offset + i]} · ${dateLabel(day.date)}` : undefined,
+    heading: days.length > 1 ? `${dayLabels[entries[i].offset]} · ${dateLabel(day.date)}` : undefined,
     rows: [
       ...(days.length > 1 ? [['ออเดอร์ทั้งหมด', fmt(day.total)]] : []),
       ['ยกเลิก', Number.isInteger(day.cancelled) ? fmt(day.cancelled) : 'ยังตรวจสอบไม่ได้', false, { color: '#E11D48' }],
@@ -212,9 +215,9 @@ function overviewReply(days, offset = 0) {
       ...(day.unknown ? [['ต้องตรวจเพิ่ม', fmt(day.unknown), true]] : []),
     ],
   }));
-  const reply = withVariables(card('📋 สรุปออเดอร์ก่อน 14:00 น.', subtitle, sections,
-    'นับเวลาที่ลูกค้าสั่งก่อน 14:00 น. (เวลาไทย) · แพ็คแล้วรวมออเดอร์ที่ส่งออกแล้ว', status,
-    days.length === 1 ? { label: 'ออเดอร์ทั้งหมดก่อน 14:00 น.', value: `${fmt(days[0].total)} ออเดอร์` } : undefined), {
+  const reply = withVariables(card('📋 มอนิเตอร์ออเดอร์', subtitle, sections,
+    'แต่ละรอบนับตั้งแต่ 14:00 น. ของวันก่อนหน้า ถึงก่อน 14:00 น. ของวันที่แสดง (เวลาไทย) · แพ็คแล้วรวมที่ส่งออกแล้ว', status,
+    days.length === 1 ? { label: 'ออเดอร์ในรอบจัดส่ง', value: `${fmt(days[0].total)} ออเดอร์` } : undefined), {
     cutoff: '14:00', total: fmt(days.reduce((sum, day) => sum + day.total, 0)),
     unpacked: fmt(days.reduce((sum, day) => sum + day.unpacked, 0)),
     unknown: fmt(days.reduce((sum, day) => sum + day.unknown, 0)),

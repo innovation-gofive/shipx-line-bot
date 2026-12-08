@@ -143,7 +143,7 @@ async function answerCommand({ store, shipx, groupId, text, actor = null, questi
     } else if (['shipping', 'shipping_issues'].includes(command.type)) {
       const report = await shipx.shippingProgress(group.company_id, new Date(), command.offset || 0);
       reply = shippingReply(report, command.type === 'shipping_issues');
-      if (command.type === 'shipping_issues') issuesReport = report;
+      issuesReport = report;
       outcome = 'success';
     } else if (command.type === 'daily_shipped') {
       const now = new Date(),offset=command.offset || 0;
@@ -201,7 +201,12 @@ async function answerCommand({ store, shipx, groupId, text, actor = null, questi
   if (!stillAllowed()) return changed();
   store.audit({ ...audit, outcome });
   if (reply) {
-    if (issuesReport) addShippingIssuesLink(reply, shippingIssuesLink(store, group, issuesReport, bangkokTime.format(new Date()), shipx.config?.origin));
+    if (issuesReport) {
+      const unpackedOnly = command.type === 'shipping';
+      addShippingIssuesLink(reply, shippingIssuesLink(store, group, issuesReport, bangkokTime.format(new Date()), shipx.config?.origin,
+        Date.now(), 'reply', unpackedOnly ? 'unpacked' : 'all'),
+        unpackedOnly ? `ดูออเดอร์ที่ยังแพ็คไม่เสร็จ (${issuesReport.toPack}) ›` : undefined);
+    }
     if (command.type === 'order_timeline') addTimelineNavigation(reply, store, group, command.reference);
     return complete(addChoices(reply, store, group, relatedChoices(command.type), true));
   }

@@ -13,6 +13,8 @@ const now = new Date('2026-11-30T15:00:00+07:00');
 
 test('14:00 customer order cutoff is exclusive in Bangkok and packing, problems and returns never overlap', async () => {
   const fixture = [
+    ['2026-11-29T13:59:59.999+07:00', 2002], ['2026-11-29T07:00:00Z', 2002],
+    ['2026-11-29T23:59:59.999', 2004],
     ['2026-11-30T13:59:59.999+07:00', 2002], ['2026-11-30T06:59:59.999Z', 2003],
     ['2026-11-30T07:00:00Z', 2004], ['2026-11-30T14:01:00+07:00', 1001],
     ['2026-11-30T09:00:00', 3001], ['2026-11-30T10:00:00+07:00', 3003],
@@ -23,21 +25,21 @@ test('14:00 customer order cutoff is exclusive in Bangkok and packing, problems 
   const client = new ShipXClient(config, async (url, options) => {
     assert.equal(url.pathname, SHIPPING_ENDPOINT);
     const query = JSON.parse(options.body);
-    assert.equal(query.startDate, '2026-11-30T00:00:00+07:00');
+    assert.equal(query.startDate, '2026-11-29T14:00:00+07:00');
     assert.equal(query.endDate, '2026-11-30T13:59:59.999+07:00');
     assert.equal(query.status, undefined);
     return Response.json({ data: { data: fixture.map(([orderDate, status], index) => ({ companyId: 101, orderId: index + 1, orderDate, status })), totalCount: fixture.length } });
   });
   const [day] = await client.orderOverview(101, 1, now);
-  assert.equal(day.total, 10);
-  assert.deepEqual([day.cancelled, day.packed, day.unpacked, day.problems, day.returns, day.unknown], [1, 3, 1, 2, 2, 1]);
+  assert.equal(day.total, 12);
+  assert.deepEqual([day.cancelled, day.packed, day.unpacked, day.problems, day.returns, day.unknown], [1, 4, 2, 2, 2, 1]);
   assert.equal(day.total, day.cancelled + day.packed + day.unpacked + day.problems + day.returns + day.unknown);
   const reply = overviewReply([day]);
   assert.match(reply.text, /มีปัญหา \/ ของหมด: 2/);
   const spec = presentationSpec(reply, 'overview');
   const ai = applyPresentation(reply, 'overview', { title: spec.titles[0], summaryTemplate: spec.templates[0], density: 'compact', sectionOrder: spec.sections.map(s => s.id), rowOrder: spec.sections.flatMap(s => s.rows).reverse() });
   assert.equal(ai.message.contents.header.contents[1].text, reply.view.title);
-  assert.equal(ai.message.contents.body.contents[1].contents[0].text, '10 ออเดอร์');
+  assert.equal(ai.message.contents.body.contents[1].contents[0].text, '12 ออเดอร์');
   assert.equal(ai.view.sections[0].rows[0][0], 'ยกเลิก');
 });
 

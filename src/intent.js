@@ -109,7 +109,7 @@ const toolsByType = {
   stock: ['lookup_sellable_stock', 'Read sellable quantity for one SKU.'],
   stock_overview: ['get_stock_overview', 'Read company-scoped sellable stock overview and number of SKUs needing replenishment.'],
   stock_reorder: ['get_reorder_stock', 'Read SKUs with sellable quantity at or below the ShipX reorder point.'],
-  overview: ['get_order_overview', 'Read orders placed before 14:00 Asia/Bangkok on each requested order date, including cancelled, packed, unpacked and problem counts.'],
+  overview: ['get_order_overview', 'Monitor each requested dispatch round using OrderDate from 14:00 Asia/Bangkok on the previous day until before 14:00 on the round date. Orders placed at or after 14:00 belong to the next day. Include cancelled, packed, unpacked and problem counts.'],
   sales: ['get_sales_report', 'Read sales totals for the requested period.'],
   shipping: ['get_shipping_progress', 'Read orders scheduled for shipping on a date, calculate how many are due, packed, not yet packed, shipped, and percentage packed.'],
   shipping_issues: ['get_shipping_issues', 'Find scheduled-shipping orders that are not packed or have an issue and need attention before shipping.'],

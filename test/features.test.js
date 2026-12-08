@@ -106,11 +106,12 @@ test('daily overview requests each Bangkok date and separates packing, shipping,
     if (url.pathname !== DAILY_ENDPOINT) return new Response('', { status: 404 });
     assert.equal(url.pathname, DAILY_ENDPOINT); assert.deepEqual(url.searchParams.getAll('companyIds'), ['101']);
     const from = url.searchParams.get('fromDate'), to = url.searchParams.get('toDate');
-    seen.push(from); assert.equal(to, from.slice(0,10) + 'T13:59:59.999+07:00');
+    seen.push(from); assert.equal(Date.parse(to) - Date.parse(from), 86400000 - 1);
+    assert.match(from, /T14:00:00\+07:00$/); assert.match(to, /T13:59:59\.999\+07:00$/);
     return response(daily(url));
   });
   const results = await client.orderOverview(101, 3, now);
-  assert.deepEqual(seen, ['2026-11-05T00:00:00+07:00','2026-11-04T00:00:00+07:00','2026-11-03T00:00:00+07:00']);
+  assert.deepEqual(seen, ['2026-11-04T14:00:00+07:00','2026-11-03T14:00:00+07:00','2026-11-02T14:00:00+07:00']);
   const { unpacked, awaitingShipment, attention, unknown, complete, pendingStatuses } = results[0];
   assert.deepEqual([unpacked, awaitingShipment, attention, unknown, complete], [5,4,2,3,2]);
   assert(pendingStatuses.some(x=>x.label==='กำลังแพ็คสินค้า' && x.count===3));
@@ -123,7 +124,7 @@ test('overview keeps cancelled orders in the gross total and shows the remainder
   }) }));
   const rows = await client.orderOverview(101, 1, now);
   const reply = require('../src/replies').overviewReply(rows);
-  assert.match(reply.text, /ออเดอร์ทั้งหมดก่อน 14:00 น.: 127 ออเดอร์\nยกเลิก: 5\nแพ็คแล้ว: 122/);
+  assert.match(reply.text, /ออเดอร์ในรอบจัดส่ง: 127 ออเดอร์\nยกเลิก: 5\nแพ็คแล้ว: 122/);
 });
 
 test('overview uses a complete company-scoped order list by order date without status filters', async () => {
@@ -131,7 +132,7 @@ test('overview uses a complete company-scoped order list by order date without s
     assert.notEqual(url.pathname, DAILY_ENDPOINT);
     const filter = JSON.parse(options.body);
     assert.deepEqual(filter.companyIds, [101]);
-    assert.equal(filter.startDate, '2026-11-05T00:00:00+07:00');
+    assert.equal(filter.startDate, '2026-11-04T14:00:00+07:00');
     assert.equal(filter.shippingStartDate, undefined);
     assert.equal(filter.status, undefined);
     const data = [{ companyId: 101, orderId: 7, orderDate: '2026-11-04T18:00:00Z', status: 3001 }];
@@ -203,15 +204,15 @@ test('LINE client submits the Flex card from a scoped report without including o
   const result=await answerCommand({store,shipx:new ShipXClient({demo:true}),groupId,text:'สรุปออเดอร์ค้างวันนี้และย้อนหลัง 2 วัน'});
   assert.match(result.text,/ยังไม่แพ็ค/);
   assert.match(result.text,/เมื่อวาน/);
-  assert.match(result.text,/สองวันก่อน/);
+  assert.doesNotMatch(result.text,/สองวันก่อน/);
   const line=new LineClient({lineToken:'fake'},async (url,options)=>{
     assert.equal(url,'https://api.line.me/v2/bot/message/reply');
     const {replyToken,messages}=JSON.parse(options.body);
     assert.equal(replyToken,'test-token');
     assert.equal(messages.length,1);
     assert.equal(messages[0].type,'flex');
-    assert.match(messages[0].altText,/สรุปออเดอร์ก่อน 14:00/);
-    assert.equal(messages[0].contents.body.contents.filter(x=>x.type==='box').length,3);
+    assert.match(messages[0].altText,/มอนิเตอร์ออเดอร์/);
+    assert.equal(messages[0].contents.body.contents.filter(x=>x.type==='box').length,2);
     assert(Buffer.byteLength(JSON.stringify(messages[0].contents))<30000);
     return response({});
   });

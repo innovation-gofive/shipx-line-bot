@@ -14,6 +14,7 @@ function shippingOrderSections(orders) {
 function renderShippingReport({ companyName, day, time, orders }) {
   if (orders.kind === 'shipped') return renderShippedReport({ companyName, day, time, orders: orders.items, basis: orders.basis });
   const issuesOnly = orders.kind === 'issues';
+  const unpackedOnly = issuesOnly && orders.filter === 'unpacked';
   if (issuesOnly) orders = orders.items;
   const sections = shippingOrderSections(orders);
   const total = sections.reduce((sum, section) => sum + section.count, 0);
@@ -22,7 +23,7 @@ function renderShippingReport({ companyName, day, time, orders }) {
       <h2>${section.label}<span>${number.format(section.count)} ออเดอร์</span></h2>
       ${section.stages.filter(stage => stage.orders.length).map(stage => `
         <div class="order-stage">
-          <h3>${stage.name} <span>${number.format(stage.orders.length)}</span></h3>
+          <h3>${unpackedOnly && stage.key === 'notReady' ? 'ยังแพ็คไม่เสร็จ' : stage.name} <span>${number.format(stage.orders.length)}</span></h3>
           <table aria-label="${section.label} ${stage.name}">
             <thead><tr><th scope="col">เลขออเดอร์</th><th scope="col">สถานะใน ShipX</th></tr></thead>
             <tbody>${stage.orders.map(order => `<tr><td>${escape(order.orderNo)}</td><td>${escape(order.status)}</td></tr>`).join('')}</tbody>
@@ -30,7 +31,7 @@ function renderShippingReport({ companyName, day, time, orders }) {
         </div>`).join('')}
     </section>`).join('');
   return `<header class="report-header">
-    <h1>${issuesOnly ? 'ออเดอร์ที่ต้องติดตาม' : 'ออเดอร์ที่ยังไม่ได้จัดส่ง'}</h1>
+    <h1>${unpackedOnly ? 'ออเดอร์ที่ยังแพ็คไม่เสร็จ' : issuesOnly ? 'ออเดอร์ที่ต้องติดตาม' : 'ออเดอร์ที่ยังไม่ได้จัดส่ง'}</h1>
     <p class="company">${escape(companyName)}</p>
     <p class="report-time">กำหนดส่ง ${escape(day.split('-').reverse().join('/'))} · รอบ ${escape(time)} น. (เวลาไทย)</p>
     <p class="report-total"><strong>${number.format(total)}</strong> ออเดอร์</p>
@@ -84,12 +85,15 @@ function renderShippingScan(companyName, view) {
     ${report.orders.length > 20 ? '<p>แสดงตัวอย่าง 20 รายการ รายการทั้งหมดจะแสดงเมื่อรวบรวมครบ</p>' : ''}</section>`;
 }
 
-function shippingIssuesLink(store, group, report, time, origin, now = Date.now(), source = 'reply') {
-  const items = report.followUp, expected = report.toPack + report.unknown;
-  if (!expected || !origin || !items || !['b2c', 'b2b', 'unknown'].every(key => Array.isArray(items[key])) ||
+function shippingIssuesLink(store, group, report, time, origin, now = Date.now(), source = 'reply', filter = 'all') {
+  const followUp = report.followUp, unpackedOnly = filter === 'unpacked';
+  if (!['all', 'unpacked'].includes(filter) || !origin || !followUp || !types.every(([key]) => Array.isArray(followUp[key]))) return undefined;
+  const items = unpackedOnly ? Object.fromEntries(types.map(([key]) => [key, followUp[key].filter(order => order.stage === 'notReady')])) : followUp;
+  const expected = report.toPack + (unpackedOnly ? 0 : report.unknown);
+  if (!Number.isSafeInteger(expected) || expected <= 0 ||
       Object.values(items).reduce((sum, rows) => sum + rows.length, 0) !== expected) return undefined;
   const link = new URL('/shipping-orders', origin);
-  link.hash = store.saveShippingReport(group, report.date, time, { kind: 'issues', source, items }, now);
+  link.hash = store.saveShippingReport(group, report.date, time, { kind: 'issues', source, ...(unpackedOnly ? { filter } : {}), items }, now);
   return link.href;
 }
 
