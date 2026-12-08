@@ -136,3 +136,11 @@ test('search pagination is bounded and abortable, and a later exact match is ver
   });
   await assert.rejects(unbounded.dailyShippedOrders(101, cutoff), { diagnostic: 'search_limit' }); assert.equal(count, 5);
 });
+
+test('missing current status from the search API stays an explicit error with its real endpoint', async () => {
+  const client = new ShipXClient(config, async url => {
+    if (url.pathname === SHIPPING_HISTORY_ENDPOINT) return reportWithReference();
+    assert.equal(url.pathname, SEARCH_ENDPOINT); return search([detail(1, { status: null })]);
+  });
+  await assert.rejects(client.dailyShippedOrders(101, cutoff), { reason: 'shipping_order_status_not_verified', endpoint: SEARCH_ENDPOINT, diagnostic: 'missing_status' });
+});

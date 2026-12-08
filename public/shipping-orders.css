@@ -21,6 +21,8 @@ h1 { font-size: clamp(1.35rem, 4vw, 2rem); }
 .report-time { color: #d8e5f5; font-size: .9rem; margin-top: 4px; }
 .report-total { margin-top: 16px; font-size: 1rem; }
 .report-total strong { font-size: 2rem; line-height: 1.1; margin-right: 5px; }
+.report-notice { margin-top: 12px; padding: 10px 12px; border-radius: 10px; background: #fff7e6; color: #92400e; font-size: .85rem; }
+.report-status { display: inline-block; padding: 3px 9px; border-radius: 12px; background: #ede9fe; color: #7c3aed; font-size: .8rem; font-weight: 650; white-space: nowrap; }
 
 .order-group, .empty {
   background: #fff;

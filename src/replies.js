@@ -279,6 +279,7 @@ function pendingShippingReply(day, cutoff, url, notify = false) {
 
 function dailyShippedReply(report, companyName, notificationTime, assetBase, url) {
   const date = dateLabel(report.date);
+  const inTransitOnly = report.basis === 'platform_history_in_transit';
   const asset = name => assetBase ? new URL(`/assets/platforms/${name}.png?v=2`, assetBase).href : undefined;
   const expressOrders = (report.orders || []).filter(order => order.channel === 'express');
   const expressTotal = report.express || 0;
@@ -292,15 +293,16 @@ function dailyShippedReply(report, companyName, notificationTime, assetBase, url
     ...(report.unknownType ? [['ยังไม่ระบุประเภท', fmt(report.unknownType)]] : []),
   ].filter(([, value]) => value !== '0').map(([label, value, logo]) => [label, value, false,
     { logo: logo ? asset(logo) : undefined }]);
-  if (!rows.length) rows.push(['ยังไม่มีงานจัดส่ง', '—']);
+  if (!rows.length) rows.push([inTransitOnly ? 'ไม่มีออเดอร์กำลังขนส่ง' : 'ยังไม่มีงานจัดส่ง', '—']);
   const detail = report.b2bExpress ? `ยอด B2B รวม Express ${fmt(report.b2bExpress)} ออเดอร์` : undefined;
   const sections = [{ rows, detail }, { rows: [['Total', fmt(report.total)]], emphasis: true }];
-  const reply = card(`${assetBase ? '' : '🚚 '}สรุปงานที่จัดส่ง ${date}`, companyName, sections,
-    `${['status_transition','history_latest_transition'].includes(report.basis) ? 'นับออเดอร์ที่เปลี่ยนเป็นกำลังขนส่ง' : 'นับออเดอร์ที่สแกนส่งออกครบทุกกล่องจากรายงานจัดส่ง'}ในวันที่ ${date} ถึง ${notificationTime} น. (เวลาไทย) · ออเดอร์ละ 1 ครั้ง`,
+  const reply = card(`${assetBase ? '' : '🚚 '}${inTransitOnly ? 'สรุปออเดอร์กำลังขนส่ง' : 'สรุปงานที่จัดส่ง'} ${date}`, companyName, sections,
+    inTransitOnly ? `รายงานสแกนวันที่ ${date} ถึง ${notificationTime} น. · เฉพาะสถานะกำลังขนส่งเมื่อตรวจข้อมูล · ออเดอร์ละ 1 ครั้ง` :
+      `${['status_transition','history_latest_transition'].includes(report.basis) ? 'นับออเดอร์ที่เปลี่ยนเป็นกำลังขนส่ง' : 'นับออเดอร์ที่สแกนส่งออกครบทุกกล่องจากรายงานจัดส่ง'}ในวันที่ ${date} ถึง ${notificationTime} น. (เวลาไทย) · ออเดอร์ละ 1 ครั้ง`,
     `${companyName} · ${fmt(report.total)} ออเดอร์`, undefined, undefined, { logo: asset('delivery') });
-  if (url && report.total) reply.message.contents.body.contents.push(text('ดูออเดอร์ที่จัดส่งแล้ว ›', {
+  if (url && report.total) reply.message.contents.body.contents.push(text(inTransitOnly ? 'ดูออเดอร์กำลังขนส่ง ›' : 'ดูออเดอร์ที่จัดส่งแล้ว ›', {
     size: 'xs', color: accent, align: 'center', margin: 'sm',
-    action: { type: 'uri', label: 'ดูออเดอร์ที่จัดส่งแล้ว', uri: url },
+    action: { type: 'uri', label: inTransitOnly ? 'ดูออเดอร์กำลังขนส่ง' : 'ดูออเดอร์ที่จัดส่งแล้ว', uri: url },
   }));
   return reply;
 }

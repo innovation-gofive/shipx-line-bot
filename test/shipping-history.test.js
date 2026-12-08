@@ -34,18 +34,39 @@ test('counts successful full-box shipping scans once per order without any Timel
   const f = fixture({ ids: [1,2,3,4], batches: [reportBatch], orders: { 2: { orderType: 1, expressDelivery: true, customerPhone: 'PRIVATE' } } });
   const report = await f.client.dailyShippedOrders(101, cutoff);
   assert.equal(report.total, 2); assert.equal(report.shopee, 1); assert.equal(report.b2b, 1); assert.equal(report.b2bExpress, 1);
-  assert.equal(report.basis, 'platform_history'); assert.equal(f.calls.length, 3);
+  assert.equal(report.basis, 'platform_history_in_transit'); assert.equal(f.calls.length, 3);
   assert.deepEqual(report.orders.map(row => row.orderNo), ['ORDER-1','ORDER-2']);
   assert.doesNotMatch(JSON.stringify(report), /PRIVATE|shippedAt|timestamp/);
 });
 
-test('report batch date and cutoff decide inclusion independently of order dates and current status', async () => {
-  const f = fixture({ ids: [1,2,3,4], orders: {
-    1: { status: 2002, orderDate: '2026-01-01', shippingDate: '2026-01-02' },
-    2: { status: 2004 }, 3: { status: 4002 }, 4: { status: 3001 },
+test('the report includes only current status 2005 and excludes ready, partially shipped, delivered, cancelled and returned orders', async () => {
+  const statuses = [1001,2002,2003,2004,2005,4001,4002,3001,5001,5002];
+  const f = fixture({ ids: statuses.map((_, index) => index + 1), orders: Object.fromEntries(statuses.map((status, index) =>
+    [index + 1, { status, orderDate: '2026-01-01', shippingDate: '2026-01-02' }])) });
+  const report = await f.client.dailyShippedOrders(101, cutoff);
+  assert.equal(report.total, 1); assert.equal(f.calls.length, 11);
+  assert.deepEqual(report.orders, [{ orderNo: 'ORDER-5', channel: 'shopee', type: 'B2C', statusCode: 2005, status: 'กำลังขนส่ง' }]);
+});
+
+test('unverifiable current status fails explicitly instead of being silently excluded or counted as in-transit', async () => {
+  for (const status of [null, undefined, 0, 'unknown']) {
+    const f = fixture({ orders: { 1: { status } } });
+    await assert.rejects(f.client.dailyShippedOrders(101, cutoff), { reason: 'shipping_order_status_not_verified', endpoint: '/api/v2/Order/1/detail' });
+  }
+  const f = fixture({ orders: { 1: { status: '2005' } } });
+  assert.equal((await f.client.dailyShippedOrders(101, cutoff)).orders[0].statusCode, 2005);
+  const foreign = fixture({ orders: { 1: { companyId: 202, status: 2004 } } });
+  await assert.rejects(foreign.client.dailyShippedOrders(101, cutoff), { reason: 'shipping_order_access_not_verified' });
+});
+
+test('excluded statuses do not require Express classification and a verified empty in-transit report is explicit', async () => {
+  const f = fixture({ ids: [1,2,3], orders: {
+    1: { status: 2004, expressDelivery: 'legacy-value' }, 2: { status: 4001 }, 3: { status: 4002 },
   } });
   const report = await f.client.dailyShippedOrders(101, cutoff);
-  assert.equal(report.total, 4); assert.equal(f.calls.length, 5);
+  assert.equal(report.total, 0); assert.deepEqual(report.orders, []);
+  const reply = dailyShippedReply(report, 'ABC', '18:00', config.origin);
+  assert.match(reply.text, /ไม่มีออเดอร์กำลังขนส่ง/); assert.match(reply.text, /Total: 0/);
 });
 
 test('Bangkok midnight, timezone-less batch times and the exact cutoff are applied before fetching details', async () => {
@@ -118,10 +139,18 @@ test('cards and detail links use the same report snapshot without in-transit dat
   const f = fixture({ ids: [1,2] }), report = await f.client.dailyShippedOrders(101, cutoff);
   const url = shippedReportLink(store, store.group(groupId), report, '18:00', config.origin, cutoff.getTime(), 'reply');
   const saved = store.shippingReport(new URL(url).hash.slice(1), cutoff.getTime());
-  assert.equal(saved.orders.items.length, report.total); assert.equal(saved.orders.basis, 'platform_history');
+  assert.equal(saved.orders.items.length, report.total); assert.equal(saved.orders.basis, 'platform_history_in_transit');
+  assert(saved.orders.items.every(order => order.statusCode === 2005 && order.status === 'กำลังขนส่ง'));
   const html = renderShippingReport(saved), reply = dailyShippedReply(report, 'ABC Logistics', '18:00', config.origin, url);
   assert.match(html, /ORDER-1/); assert.match(html, /ORDER-2/); assert.match(html, /วันที่รายงานจัดส่ง/);
-  assert.doesNotMatch(html, /กำลังขนส่ง|ขนส่งเข้ารับ|datetime=/);
-  assert.match(reply.text, /สแกนส่งออกครบทุกกล่อง/); assert.doesNotMatch(reply.text, /กำลังขนส่ง|Timeline/);
+  assert.match(html, /สถานะเมื่อตรวจข้อมูล/); assert.match(html, /กำลังขนส่ง/); assert.doesNotMatch(html, /ขนส่งเข้ารับ|datetime=/);
+  assert.match(reply.text, /เฉพาะสถานะกำลังขนส่ง/); assert.doesNotMatch(reply.text, /Timeline/);
   assert.match(reply.text, /Total: 2/);
+});
+
+test('old scan-only report links keep their original snapshot and explicitly ask for a new status-filtered report', () => {
+  const html = renderShippingReport({ companyName: 'ABC', day: '2026-12-03', time: '18:00', orders: {
+    kind: 'shipped', basis: 'platform_history', items: [{ orderNo: 'OLD-1', type: 'B2C', channel: 'shopee' }],
+  } });
+  assert.match(html, /รายงานเก่านี้ยังไม่กรองสถานะกำลังขนส่ง/); assert.match(html, /OLD-1/);
 });

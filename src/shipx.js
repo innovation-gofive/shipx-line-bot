@@ -1,4 +1,4 @@
-const { orderStatus } = require('./status');
+const { orderStatus, IN_TRANSIT_STATUS, IN_TRANSIT_LABEL } = require('./status');
 const { REFERENCE } = require('./intent');
 const { serviceError, failureReason } = require('./service-error');
 const { shipxAuth } = require('./shipx-auth');
@@ -39,7 +39,6 @@ function shippingOrderIssue(order, companyId, orderId) {
   if (order.companyId !== companyId) return 'company_mismatch';
   if (!isCompanyId(order.orderId)) return 'missing_order_id';
   if (order.orderId !== orderId) return 'order_mismatch';
-  if (order.expressDelivery != null && typeof order.expressDelivery !== 'boolean') return 'invalid_express_flag';
   return null;
 }
 const shippingOrderError = (endpoint, diagnostic) => Object.assign(
@@ -407,12 +406,12 @@ class ShipXClient {
     await ensureCompanyAccess(this,companyId,cancel);
     const [date] = reportDates(1, now, offset);
     if(offset)now=new Date(date+'T23:59:59.999+07:00');
-    const summary = { date, basis: 'platform_history', shopee: 0, lazada: 0, tiktok: 0, lineShopping: 0, express: 0, b2b: 0, b2bExpress: 0, other: 0, unknownType: 0, total: 0, orders: [] };
+    const summary = { date, basis: 'platform_history_in_transit', shopee: 0, lazada: 0, tiktok: 0, lineShopping: 0, express: 0, b2b: 0, b2bExpress: 0, other: 0, unknownType: 0, total: 0, orders: [] };
     if (this.config.demo) {
       if (companyId !== 101) return summary;
       const channels = [...Array(120).fill('shopee'), ...Array(13).fill('lazada'), ...Array(215).fill('tiktok'), ...Array(3).fill('b2b'), 'b2bExpress'];
       return { ...summary, shopee: 120, lazada: 13, tiktok: 215, b2b: 4, b2bExpress: 1, total: channels.length,
-        orders: channels.map((channel, index) => ({ orderNo: `DEMO-${index + 1}`, channel, type: channel.startsWith('b2b') ? 'B2B' : 'B2C' })) };
+        orders: channels.map((channel, index) => ({ orderNo: `DEMO-${index + 1}`, channel, type: channel.startsWith('b2b') ? 'B2B' : 'B2C', statusCode: IN_TRANSIT_STATUS, status: IN_TRANSIT_LABEL })) };
     }
 
     const deadline = AbortSignal.timeout(90000), stop = new AbortController();
@@ -472,12 +471,12 @@ class ShipXClient {
     if (candidate.companyId !== companyId) throw serviceError('ShipX', SHIPPING_HISTORY_ENDPOINT, 'order_company_not_verified');
     signal?.throwIfAborted();
     const endpoint = `/api/v2/Order/${candidate.orderId}/detail`;
-    let order, searched = false;
+    let order, searched = false, resolvedEndpoint = endpoint;
     // Marketplace report entries already have the reference used by the working
     // order-status search. Bind its result to both internal orderId and companyId.
     if (candidate.platformOrderId) {
       searched = true;
-      try { order = await this.shippingSearchOrder(companyId, candidate, signal); }
+      try { order = await this.shippingSearchOrder(companyId, candidate, signal); resolvedEndpoint = SEARCH_ENDPOINT; }
       catch (error) { if (error.diagnostic !== 'search_order_not_found') throw error; }
     }
     if (!order) {
@@ -488,15 +487,21 @@ class ShipXClient {
       // search; mismatched identities and rejected permissions remain errors.
       if (!searched && ['missing_order_data','missing_company_id','missing_order_id'].includes(issue)) {
         order = await this.shippingSearchOrder(companyId, candidate, signal);
+        resolvedEndpoint = SEARCH_ENDPOINT;
       } else if (issue) {
         throw shippingOrderError(endpoint, issue);
       }
     }
+    const status = typeof order.status === 'string' && /^\d{1,9}$/.test(order.status) ? Number(order.status) : order.status;
+    if (!Number.isSafeInteger(status) || status < 1) throw Object.assign(
+      serviceError('ShipX', resolvedEndpoint, 'shipping_order_status_not_verified'), { diagnostic: order.status == null ? 'missing_status' : 'invalid_status' });
+    if (status !== IN_TRANSIT_STATUS) return null;
+    if (order.expressDelivery != null && typeof order.expressDelivery !== 'boolean') throw shippingOrderError(resolvedEndpoint, 'invalid_express_flag');
     const platform = candidate.scanPlatform === 'other' ? shippingChannel(order.shippingPlatform) : candidate.scanPlatform;
     const channel = order.orderType === 1 ? (order.expressDelivery ? 'b2bExpress' : 'b2b') :
       order.orderType !== 0 ? 'unknownType' : order.expressDelivery ? 'express' : platform;
     return { orderNo: orderDisplayNo(order), channel, ...(channel === 'express' ? { platform } : {}),
-      type: order.orderType === 1 ? 'B2B' : order.orderType === 0 ? 'B2C' : 'ยังไม่ระบุประเภท' };
+      type: order.orderType === 1 ? 'B2B' : order.orderType === 0 ? 'B2C' : 'ยังไม่ระบุประเภท', statusCode: status, status: IN_TRANSIT_LABEL };
   }
 
   async shippingSearchOrder(companyId, candidate, signal) {

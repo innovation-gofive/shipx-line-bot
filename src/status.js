@@ -7,7 +7,7 @@ const statuses = new Map([
   [2002, ['กำลังแพ็คสินค้า', 'unpacked']],
   [2003, ['แพ็คสินค้าเสร็จแล้ว', 'awaitingShipment']],
   [2004, ['พร้อมส่ง รอส่งมอบให้ขนส่ง', 'awaitingShipment']],
-  [2005, ['ส่งออกจากคลังแล้ว', 'complete']],
+  [2005, ['กำลังขนส่ง', 'complete']],
   [4002, ['จัดส่งถึงปลายทางแล้ว', 'complete']],
   [3001, ['ยกเลิกออเดอร์แล้ว', 'complete']],
   [3003, ['ออเดอร์มีปัญหา ต้องตรวจสอบ', 'attention']],
@@ -24,6 +24,10 @@ function orderStatus(value) {
 }
 
 module.exports = { orderStatus };
+// The live ShipX status picker labels 2005 as InTransit (กำลังขนส่ง).
+// 4001 is PartiallyShipped and is excluded from the exact in-transit report.
+module.exports.IN_TRANSIT_STATUS = 2005;
+module.exports.IN_TRANSIT_LABEL = 'กำลังขนส่ง';
 
 // Colours follow the supplied ShipX status-filter reference.
 const themes = {

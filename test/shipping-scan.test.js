@@ -17,7 +17,7 @@ const config = { origin: 'http://localhost:3000', shipxBaseUrl: 'https://api.exa
   shippingDateIsDueDate: false, adminPassword: 'test-password-long-enough', lineSecret: 'fake', lineToken: 'fake' };
 const cutoff = new Date('2026-12-03T18:00:00+07:00');
 const row = id => ({ orderId: id, companyId: 101, platformOrderId: 'ORDER-' + id, shippingPlatform: id === 5 ? 'TikTok Shop' : 'Shopee',
-  expressDelivery: id === 27, orderType: 0, status: 4002, shippingDate: '2026-01-01' });
+  expressDelivery: id === 27, orderType: 0, status: 2005, shippingDate: '2026-01-01' });
 function setup(t, fetcher) {
   const store = new Store(':memory:'); store.seedDemo(); t.after(() => store.close());
   const sent = [], fixture = { store, sent, now: new Date(cutoff), calls: [] };
@@ -208,13 +208,13 @@ test('reports, cards and links complete even when Timeline is unavailable, with 
   });
   const reply = await answerCommand({ store: f.store, shipx: f.shipx, shippingReports: f.queue, groupId,
     text: 'รายงานการจัดส่งวันนี้', actor: 'USER', escalate: true, requestId: 'shipping-history-report' });
-  assert.match(reply.text, /Total: 1/); assert.doesNotMatch(reply.text, /รอแอดมิน|กำลังขนส่ง|Timeline/);
+  assert.match(reply.text, /Total: 1/); assert.doesNotMatch(reply.text, /รอแอดมิน|Timeline/);
   assert.equal(f.store.support.list().total, 0); assert.equal(f.calls.length, 2);
   const job = f.store.db.prepare('SELECT * FROM shipping_scans').get(), view = f.queue.view(job);
-  assert.equal(job.state, 'ready'); assert.equal(job.mode, 'platform_history_search');
-  assert.deepEqual(view.report.orders, [{ orderNo: 'ORDER-2', channel: 'shopee', type: 'B2C' }]);
+  assert.equal(job.state, 'ready'); assert.equal(job.mode, 'platform_history_in_transit');
+  assert.deepEqual(view.report.orders, [{ orderNo: 'ORDER-2', channel: 'shopee', type: 'B2C', statusCode: 2005, status: 'กำลังขนส่ง' }]);
   const html = renderShippingScan('ABC Logistics', view);
-  assert.match(html, /ORDER-2/); assert.doesNotMatch(html, /datetime=|ขนส่งเข้ารับ|กำลังขนส่ง/);
+  assert.match(html, /ORDER-2/); assert.doesNotMatch(html, /datetime=|ขนส่งเข้ารับ/);
   await f.tick(); assert.equal(f.sent.length, 0);
 });
 
@@ -237,6 +237,45 @@ test('LINE reports use scoped order search for platform entries and return the f
   assert.equal(job.state, 'ready'); assert.equal(job.error_endpoint, null);
   assert.match(renderShippingScan('ABC Logistics', view), /PLATFORM-2/);
   await f.tick(); assert.equal(f.sent.length, 0);
+});
+
+test('interactive and scheduled reports count only current status 2005 with matching status columns and platform totals', async t => {
+  for (const source of ['reply','notification']) {
+    const statuses = { 1: 2004, 2: 2005, 3: 4002, 4: 4001, 5: 2005, 6: 3001, 7: 2005 };
+    const f = setup(t, async url => {
+      if (url.pathname === SHIPPING_HISTORY_ENDPOINT) {
+        const response = await history(Object.keys(statuses).map(Number), { dateCreated: url.searchParams.get('toDate') }).json();
+        response.data.batches[0].items.forEach(item => { item.platformOrderId = 'PLATFORM-' + item.orderId; });
+        return Response.json(response);
+      }
+      assert.equal(url.pathname, '/api/v2/Order/search'); assert.equal(url.searchParams.get('companyIds'), '101');
+      const id = Number(url.searchParams.get('searchText').replace('PLATFORM-', ''));
+      return Response.json({ data: { data: [{ ...row(id), platformOrderId: 'PLATFORM-' + id, status: statuses[id], expressDelivery: id === 5, orderType: id === 7 ? 1 : 0 }], hasMore: false } });
+    });
+    if (source === 'reply') {
+      const reply = await answerCommand({ store: f.store, shipx: f.shipx, shippingReports: f.queue, groupId,
+        text: 'รายงานการจัดส่งวันนี้', actor: 'USER', escalate: true, requestId: 'current-status-report' });
+      assert.match(reply.text, /สรุปออเดอร์กำลังขนส่ง/); assert.match(reply.text, /Total: 3/);
+      assert.equal(f.store.support.list().total, 0);
+    } else {
+      const group = f.store.group(groupId);
+      f.store.mapGroup(groupId, { companyId: 101, name: 'Test', active: true, orderEnabled: true, reportEnabled: true,
+        shippingSummaryEnabled: true, shippingSummaryTime: '18:00', revision: group.revision }, 'admin');
+      const scheduler = createNotifications({ config, store: f.store, shipx: f.shipx, shippingReports: f.queue,
+        line: { push: async (...args) => f.sent.push(args) }, clock: () => f.now });
+      await scheduler.tick(); const job = f.store.db.prepare('SELECT id FROM shipping_scans').get();
+      await f.drain(job.id); f.now = new Date(f.now.getTime() + 5000); await scheduler.tick();
+      assert.equal(f.sent.length, 1); assert.match(f.sent[0][1][0].altText, /3 ออเดอร์/);
+      assert.match(JSON.stringify(f.sent[0][1][0]), /สรุปออเดอร์กำลังขนส่ง/);
+    }
+    const job = f.store.db.prepare('SELECT * FROM shipping_scans').get(), view = f.queue.view(job);
+    assert.deepEqual(view.report.orders.map(order => order.orderNo), ['PLATFORM-2','PLATFORM-5','PLATFORM-7']);
+    assert.deepEqual([view.report.total, view.report.shopee, view.report.express, view.report.b2b], [3,1,1,1]);
+    assert(view.report.orders.every(order => order.statusCode === 2005));
+    const html = renderShippingScan('ABC Logistics', view);
+    assert.match(html, /สถานะเมื่อตรวจข้อมูล/); assert.doesNotMatch(html, /PLATFORM-[1346]\b/);
+    assert.equal(f.calls.length, 8);
+  }
 });
 
 test('failed report audits and Admin handoffs retain the actual detail endpoint and sanitized field reason', async t => {
@@ -313,7 +352,7 @@ test('upgrading cancels old catalog scans but preserves ready links and does not
   const retry = store.db.prepare('SELECT payload,attempts,next_attempt FROM shipping_summary_notifications').get();
   assert.deepEqual({ ...retry }, { payload: null, attempts: 0, next_attempt: 0 });
   const replacement = queue.request(store.group(groupId), instant);
-  assert.notEqual(replacement.id, active); assert.notEqual(replacement.id, ready); assert.equal(replacement.mode, 'platform_history_search');
+  assert.notEqual(replacement.id, active); assert.notEqual(replacement.id, ready); assert.equal(replacement.mode, 'platform_history_in_transit');
   store.db.prepare("UPDATE shipping_summary_notifications SET payload='new-payload',attempts=1,next_attempt=456").run();
   store.close(); store = null; store = new Store(filename);
   assert.deepEqual({ ...store.db.prepare('SELECT payload,attempts,next_attempt FROM shipping_summary_notifications').get() },
@@ -322,7 +361,7 @@ test('upgrading cancels old catalog scans but preserves ready links and does not
 
 test('switching report lookup restarts only unsent summaries once and preserves already-sent notifications', t => {
   const directory = mkdtempSync(join(tmpdir(), 'shipx-history-return-'));
-  const scenarios = ['history_latest','platform_history'].flatMap(mode => ['pending','failed','sent'].map(state => ({ mode, state })));
+  const scenarios = ['history_latest','platform_history','platform_history_search'].flatMap(mode => ['pending','failed','sent'].map(state => ({ mode, state })));
   const filenames = scenarios.map(({ mode, state }) => join(directory, mode + '-' + state + '.sqlite'));
   let store;
   t.after(() => {

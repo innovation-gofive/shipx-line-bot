@@ -102,12 +102,12 @@ class Store {
       // Sent notifications and completed report links remain historical snapshots.
       const superseded = this.db.prepare(`SELECT group_id,day FROM shipping_summary_notifications
         WHERE state IN ('pending','failed') AND EXISTS(SELECT 1 FROM shipping_scans s
-          WHERE s.mode<>'platform_history_search' AND s.notify_state<>'cancelled' AND s.source='notification'
+          WHERE s.mode<>'platform_history_in_transit' AND s.notify_state<>'cancelled' AND s.source='notification'
             AND s.group_id=shipping_summary_notifications.group_id AND s.company_id=shipping_summary_notifications.company_id
             AND s.day=shipping_summary_notifications.day)`).all();
       const restartSummary = this.db.prepare("UPDATE shipping_summary_notifications SET payload=NULL,attempts=0,next_attempt=0,state='pending',retry_key=? WHERE group_id=? AND day=?");
       for (const job of superseded) restartSummary.run(randomUUID(), job.group_id, job.day);
-      this.db.exec("UPDATE shipping_scans SET notify_state='cancelled',state=CASE WHEN state IN ('listing','timelines','details') THEN 'cancelled' ELSE state END WHERE mode<>'platform_history_search'");
+      this.db.exec("UPDATE shipping_scans SET notify_state='cancelled',state=CASE WHEN state IN ('listing','timelines','details') THEN 'cancelled' ELSE state END WHERE mode<>'platform_history_in_transit'");
     });
     // Use a single app replica with SQLite. Recover jobs after an interrupted restart.
     this.db.prepare("UPDATE jobs SET state='pending' WHERE state='processing'").run();

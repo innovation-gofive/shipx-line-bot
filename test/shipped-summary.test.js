@@ -30,7 +30,7 @@ test('counts shipping-report scans once per order using the report date without 
   });
   const report=await client.dailyShippedOrders(101,cutoff);assert.deepEqual(fetched.sort((a,b)=>a-b),rows.map(row=>row.orderId));
   const {orders,...totals}=report;
-  assert.deepEqual(totals,{date:'2026-11-11',basis:'platform_history',shopee:6,lazada:1,tiktok:1,lineShopping:0,express:1,b2b:1,b2bExpress:1,other:1,unknownType:1,total:12});
+  assert.deepEqual(totals,{date:'2026-11-11',basis:'platform_history_in_transit',shopee:5,lazada:1,tiktok:1,lineShopping:0,express:1,b2b:1,b2bExpress:1,other:1,unknownType:1,total:11});
   assert.equal(orders.length,report.total); assert.doesNotMatch(JSON.stringify(report),/SECRET|shippedAt/);
 });
 
