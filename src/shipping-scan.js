@@ -53,8 +53,8 @@ class ShippingScanQueue {
     report.b2b += report.b2bExpress;
     return { job, report, checked, ready: job.state === 'ready', failed: job.state === 'failed' };
   }
-  pending(job) {
-    return pendingShippingReply(job.day, time.format(new Date(job.cutoff)), this.link(job), !!job.notify);
+  pending() {
+    return pendingShippingReply();
   }
   scheduled(group, cutoff) {
     const job = this.request(group, cutoff, 'notification');

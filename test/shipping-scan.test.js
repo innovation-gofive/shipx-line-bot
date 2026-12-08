@@ -41,17 +41,16 @@ function setup(t, fetcher) {
   return fixture;
 }
 
-test('LINE answers immediately with a progress link before any ShipX request and does not open an Admin case', async t => {
+test('LINE answers immediately with plain waiting text before ShipX, without cards, links or an Admin case', async t => {
   const f = setup(t); f.queue.runFast = async job => job;
   const reply = await answerCommand({ store: f.store, shipx: f.shipx, shippingReports: f.queue, groupId, text: 'รายงานการจัดส่งวันนี้',
-    actor: 'USER', question: '@Shiny รายงานการจัดส่งวันนี้', escalate: true, requestId: 'instant-report',
-    present: () => assert.fail('Pending cards need no AI presentation') });
+    actor: 'USER', question: '@Shiny รายงานการจัดส่งวันนี้', escalate: true, requestId: 'instant-report', quickReplyEnabled: true,
+    present: () => assert.fail('Waiting messages need no AI presentation') });
   assert.equal(f.calls.length, 0); assert.match(reply.text, /กำลังรวบรวม/); assert.doesNotMatch(reply.text, /Total: 0/);
   assert.equal(f.store.support.list().total, 0);
-  const link = reply.message.contents.body.contents.find(item => item.action?.type === 'uri').action.uri;
-  const saved = f.store.shippingReport(new URL(link).hash.slice(1), f.now.getTime());
-  assert.equal(saved.orders.kind, 'shipped_scan'); assert.equal(f.queue.get(saved.orders.scanId).notify, 1);
-  assert.equal(reply.message.contents.header.contents[2].text, 'ABC Logistics');
+  assert.deepEqual(reply.message, { type: 'text', text: 'รอสักครู่ กำลังรวบรวมรายการจัดส่งจ้าาา' });
+  assert.equal(f.store.db.prepare('SELECT COUNT(*) n FROM shipping_reports').get().n, 0);
+  assert.equal(f.store.db.prepare('SELECT notify FROM shipping_scans').get().notify, 1);
 });
 
 test('report discovery and detail progress survive worker restarts and one complete card is pushed with the exact list', async t => {
@@ -164,7 +163,7 @@ test('changing group permissions during a shipping-report lookup cancels data an
   assert.equal(f.queue.view(f.queue.get(job.id)), null); assert.equal(f.sent.length, 0);
 });
 
-test('the signed LINE webhook replies with the pending card before ShipX and later pushes the complete report', async t => {
+test('the signed LINE webhook replies with waiting text before ShipX and later pushes the complete report card', async t => {
   const f = setup(t), replies = [];
   f.now = new Date();
   const { app, worker, shippingReports } = await createApp({ config, store: f.store, shipx: f.shipx,
@@ -178,6 +177,7 @@ test('the signed LINE webhook replies with the pending card before ShipX and lat
     headers: { 'Content-Type': 'application/json', 'x-line-signature': createHmac('sha256', config.lineSecret).update(body).digest('base64') }, body });
   assert.equal(response.status, 200); await worker.tick();
   assert.equal(replies.length, 1); assert.match(replies[0][1], /กำลังรวบรวม/); assert.equal(f.calls.length, 0);
+  assert.deepEqual(replies[0][2], { type: 'text', text: 'รอสักครู่ กำลังรวบรวมรายการจัดส่งจ้าาา' });
   assert.equal(f.store.support.list().total, 0);
   const job = f.store.db.prepare('SELECT * FROM shipping_scans').get(); assert.equal(job.notify, 1);
   await f.drain(job.id); assert.equal(f.sent.length, 1); assert.match(f.sent[0][1].altText, /29 ออเดอร์/);

@@ -7,6 +7,7 @@ const { answerCommand } = require('../src/bot');
 const { helpReply, choiceByKey, addQuickReplies } = require('../src/menus');
 const { overviewReply } = require('../src/replies');
 const { presentationSpec, applyPresentation } = require('../src/ai-response');
+const { createApp } = require('../src/app');
 
 const groupId = 'C' + '1'.repeat(32);
 const dates = ['2026-12-08', '2026-12-07', '2026-12-06'];
@@ -18,7 +19,7 @@ function setup(t) {
   store.seedDemo();
   t.after(() => store.close());
   const requested = [];
-  const shipx = new ShipXClient({ shipxBaseUrl: 'https://api.example.test', shipxApiKey: 'synthetic-key' }, async (url, options) => {
+  const shipx = new ShipXClient({ origin: 'https://bot.example.test', shipxBaseUrl: 'https://api.example.test', shipxApiKey: 'synthetic-key' }, async (url, options) => {
     assert.equal(url.pathname, SHIPPING_ENDPOINT);
     const filter = JSON.parse(options.body);
     const date = filter.endDate.slice(0, 10);
@@ -32,8 +33,10 @@ function setup(t) {
       orderDate: date + 'T00:05:00+07:00', status: 2002 }], totalCount: 1, pageNumber: 1, pageSize: 100 } });
   });
   const ask = text => answerCommand({ store, shipx, groupId, text });
-  return { store, requested, ask };
+  return { store, requested, ask, shipx };
 }
+
+const detailLinks = reply => reply.message.contents.body.contents.flatMap(node => node.contents || []).filter(node => node.action?.type === 'uri');
 
 test('monitor questions bind the local default period and honor explicit dates even when AI selects a different tool', async () => {
   for (const [question, period] of [
@@ -141,4 +144,68 @@ test('the dispatch cutoff crosses the calendar year in Bangkok', async () => {
   const [day] = await client.orderOverview(101, 1, new Date('2027-01-01T00:30:00+07:00'));
   assert.equal(day.date, '2027-01-01');
   assert.equal(day.total, 1);
+});
+
+test('monitor cards link every pending round after AI layout using the same verified order data', async t => {
+  const { store, requested, shipx } = setup(t);
+  const reply = await answerCommand({ store, shipx, groupId, text: 'มอนิเตอร์ออเดอร์', present: async (card, { type }) => {
+    const spec = presentationSpec(card, type);
+    return { outcome: 'generated', reply: applyPresentation(card, type, { title: spec.titles[0], summaryTemplate: spec.templates[0], density: 'compact',
+      sectionOrder: spec.sections.map(section => section.id), rowOrder: spec.sections.flatMap(section => section.rows) }) };
+  } });
+  const links = detailLinks(reply);
+  assert.equal(links.length, 3);
+  assert.equal(requested.length, 3, 'links must reuse the three original order-list requests');
+  links.forEach((link, index) => {
+    assert.match(link.text, /ดูออเดอร์ที่ยังไม่แพ็ค \(1\)/);
+    const token = new URL(link.action.uri).hash.slice(1), snapshot = store.shippingReport(token);
+    assert.equal(snapshot.day, dates[index]);
+    assert.equal(snapshot.companyId, 101);
+    assert.equal(snapshot.orders.basis, 'order_cutoff');
+    const orders = Object.values(snapshot.orders.items).flat();
+    assert.equal(orders.length, 1);
+    assert.equal(orders[0].orderNo, dates[index].replaceAll('-', ''));
+    assert.equal(orders[0].status, 'กำลังแพ็คสินค้า');
+    assert.equal(store.shippingReport(token, Date.now() + 86400001), null);
+  });
+});
+
+test('monitor detail links open the matching dispatch round without enabling ShippingDate reports and revoke with report permission', async t => {
+  const { store, ask } = setup(t);
+  const reply = await ask('มอนิเตอร์ออเดอร์วันนี้'), token = new URL(detailLinks(reply)[0].action.uri).hash.slice(1);
+  const { app, worker } = await createApp({ config: { demo: true, origin: 'https://bot.example.test', adminPassword: 'synthetic-admin-password', shippingDateIsDueDate: false }, store, shipx: {}, line: {} });
+  const server = app.listen(0, '127.0.0.1'); await new Promise(resolve => server.once('listening', resolve));
+  t.after(async () => { await worker.stop(); await new Promise(resolve => server.close(resolve)); });
+  const open = () => fetch(`http://127.0.0.1:${server.address().port}/shipping-orders`, { method: 'POST', headers: { Authorization: 'Bearer ' + token } });
+  const response = await open();
+  assert.equal(response.status, 200);
+  const html = await response.text();
+  assert.match(html, /รอบจัดส่ง 08\/12\/2026/);
+  assert.match(html, /20261208/);
+  assert.match(html, /14:00/);
+  assert.doesNotMatch(html, /กำหนดส่ง/);
+  const group = store.group(groupId);
+  store.mapGroup(groupId, { companyId: 101, active: true, orderEnabled: true, stockEnabled: true, reportEnabled: false, name: group.name, revision: group.revision }, 'admin');
+  assert.equal((await open()).status, 404);
+});
+
+test('aggregate-only monitor data shows a retry note rather than a misleading or partial details link', async t => {
+  const { store } = setup(t);
+  const reply = await answerCommand({ store, groupId, text: 'มอนิเตอร์ออเดอร์วันนี้',
+    shipx: { config: { origin: 'https://bot.example.test' }, orderOverview: async () => [round(dates[0], { total: 8, packed: 2, unpacked: 6 })] } });
+  assert.equal(detailLinks(reply).length, 0);
+  assert.match(JSON.stringify(reply.message), /รายการออเดอร์ยังไม่พร้อม/);
+  assert.equal(store.db.prepare('SELECT COUNT(*) n FROM shipping_reports').get().n, 0);
+});
+
+test('an in-flight monitor mapping change prevents creating any customer details links', async t => {
+  const { store, shipx } = setup(t), original = shipx.orderOverview.bind(shipx);
+  shipx.orderOverview = async (...args) => {
+    const reports = await original(...args), group = store.group(groupId);
+    store.mapGroup(groupId, { companyId: 202, active: true, orderEnabled: true, reportEnabled: true, name: group.name, revision: group.revision }, 'admin');
+    return reports;
+  };
+  const reply = await answerCommand({ store, shipx, groupId, text: 'มอนิเตอร์ออเดอร์' });
+  assert.match(reply.text, /การตั้งค่ากลุ่มเปลี่ยน/);
+  assert.equal(store.db.prepare('SELECT COUNT(*) n FROM shipping_reports').get().n, 0);
 });

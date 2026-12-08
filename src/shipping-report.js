@@ -15,6 +15,7 @@ function renderShippingReport({ companyName, day, time, orders }) {
   if (orders.kind === 'shipped') return renderShippedReport({ companyName, day, time, orders: orders.items, basis: orders.basis });
   const issuesOnly = orders.kind === 'issues';
   const unpackedOnly = issuesOnly && orders.filter === 'unpacked';
+  const orderRound = issuesOnly && orders.basis === 'order_cutoff';
   if (issuesOnly) orders = orders.items;
   const sections = shippingOrderSections(orders);
   const total = sections.reduce((sum, section) => sum + section.count, 0);
@@ -33,7 +34,8 @@ function renderShippingReport({ companyName, day, time, orders }) {
   return `<header class="report-header">
     <h1>${unpackedOnly ? 'ออเดอร์ที่ยังแพ็คไม่เสร็จ' : issuesOnly ? 'ออเดอร์ที่ต้องติดตาม' : 'ออเดอร์ที่ยังไม่ได้จัดส่ง'}</h1>
     <p class="company">${escape(companyName)}</p>
-    <p class="report-time">กำหนดส่ง ${escape(day.split('-').reverse().join('/'))} · รอบ ${escape(time)} น. (เวลาไทย)</p>
+    <p class="report-time">${orderRound ? 'รอบจัดส่ง' : 'กำหนดส่ง'} ${escape(day.split('-').reverse().join('/'))} · ${orderRound ? 'ข้อมูล ณ' : 'รอบ'} ${escape(time)} น. (เวลาไทย)</p>
+    ${orderRound ? '<p class="report-time">นับเวลาสั่งซื้อตั้งแต่ 14:00 น. ของวันก่อนหน้า ถึงก่อน 14:00 น. ของรอบนี้ · สถานะ ณ เวลาที่สร้างรายงาน</p>' : ''}
     <p class="report-total"><strong>${number.format(total)}</strong> ออเดอร์</p>
   </header>${groups || '<p class="empty">ไม่มีออเดอร์ที่ต้องติดตามในรอบนี้</p>'}`;
 }
@@ -93,8 +95,14 @@ function shippingIssuesLink(store, group, report, time, origin, now = Date.now()
   if (!Number.isSafeInteger(expected) || expected <= 0 ||
       Object.values(items).reduce((sum, rows) => sum + rows.length, 0) !== expected) return undefined;
   const link = new URL('/shipping-orders', origin);
-  link.hash = store.saveShippingReport(group, report.date, time, { kind: 'issues', source, ...(unpackedOnly ? { filter } : {}), items }, now);
+  link.hash = store.saveShippingReport(group, report.date, time, { kind: 'issues', source, ...(unpackedOnly ? { filter } : {}),
+    ...(report.basis === 'order_cutoff' ? { basis: 'order_cutoff' } : {}), items }, now);
   return link.href;
+}
+
+function orderMonitorLink(store, group, day, time, origin, now = Date.now()) {
+  return shippingIssuesLink(store, group, { date: day.date, toPack: day.unpacked, unknown: 0, followUp: day.unpackedOrders,
+    basis: 'order_cutoff' }, time, origin, now, 'reply', 'unpacked');
 }
 
 function shippingReportPage(preview) {
@@ -118,4 +126,4 @@ function shippingReportPage(preview) {
 </html>`;
 }
 
-module.exports = { shippingOrderSections, renderShippingReport, renderShippingScan, shippingReportPage, shippedReportLink, shippingIssuesLink, shippingPlatforms, expressPlatform };
+module.exports = { shippingOrderSections, renderShippingReport, renderShippingScan, shippingReportPage, shippedReportLink, shippingIssuesLink, orderMonitorLink, shippingPlatforms, expressPlatform };

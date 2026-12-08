@@ -124,6 +124,17 @@ function dailySummary(date, total, statuses, cancelledOrders) {
   row.unknown += total - sum - unlistedCancelled;
   return row;
 }
+function orderRoundSummary(date, orders) {
+  const counts = new Map(), unpackedOrders = { b2c: [], b2b: [], unknown: [] };
+  for (const order of orders) {
+    counts.set(order.status, (counts.get(order.status) || 0) + 1);
+    const status = orderStatus(order.status);
+    if (status.bucket !== 'unpacked') continue;
+    const type = order.orderType === 1 ? 'b2b' : order.orderType === 0 ? 'b2c' : 'unknown';
+    unpackedOrders[type].push({ orderNo: safeText(order.orderDocumentNo || order.orderId), stage: 'notReady', status: status.label });
+  }
+  return { ...dailySummary(date, orders.length, [...counts].map(([statusCode, count]) => ({ statusCode, count }))), cutoff: '14:00', unpackedOrders };
+}
 class ShipXClient {
   constructor(config, fetcher = fetch, tokens = null) { this.config = config; this.fetcher = fetcher; this.tokens = tokens; }
   async request(endpoint, params, signal, body) {
@@ -288,17 +299,17 @@ class ShipXClient {
     if (this.config.demo) {
       return dates.map((date, i) => {
         const demo = [[1003, 4], [2002, 2], [2004, 3], [3003, 1], [4002, 5], [5002, 1]].filter((_, j) => i !== 2 || j >= 4);
-        const rows = companyId === 101 ? demo.map(([statusCode, count]) => ({ statusCode, count })) : [];
-        return { ...dailySummary(date, rows.reduce((n, r) => n + r.count, 0), rows), cutoff: '14:00' };
+        const orders = companyId === 101 ? demo.flatMap(([status, count]) => Array.from({ length: count }, (_, index) => ({
+          status, orderDocumentNo: `DEMO-${date}-${status}-${index + 1}`, orderType: index % 2,
+        }))) : [];
+        return orderRoundSummary(date, orders);
       });
     }
     return Promise.all(dates.map(async date => {
       try {
         // Use the order list without status filters, so cancellation stays in the gross total.
         const orders = await this.listOrdersForDate(companyId, date, 'orderDate', undefined, '14:00');
-        const counts = new Map();
-        for (const { status } of orders) counts.set(status, (counts.get(status) || 0) + 1);
-        return { ...dailySummary(date, orders.length, [...counts].map(([statusCode, count]) => ({ statusCode, count }))), cutoff: '14:00' };
+        return orderRoundSummary(date, orders);
       } catch (listError) {
         try {
           const { from: fromDate, to: toDate } = orderCutoffRange(date);

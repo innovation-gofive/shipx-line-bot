@@ -156,6 +156,21 @@ function addShippingIssuesLink(reply, url, label = 'ดูออเดอร์�
   return reply;
 }
 
+function addOrderMonitorLinks(reply, links) {
+  const start = 1 + (reply.view.metric ? 1 : 0);
+  reply.view.sections.forEach((section, index) => {
+    const entry = links.find(link => link.date === section.date);
+    if (!entry || !entry.count) return;
+    const sectionBox = reply.message.contents.body.contents[start + index];
+    if (sectionBox?.type !== 'box') return;
+    sectionBox.contents.push(entry.url ? text(`ดูออเดอร์ที่ยังไม่แพ็ค (${fmt(entry.count)}) ›`, {
+      size: 'xs', color: accent, align: 'center', margin: 'md',
+      action: { type: 'uri', label: 'ดูออเดอร์ที่ยังไม่แพ็ค', uri: entry.url },
+    }) : text('รายการออเดอร์ยังไม่พร้อม กรุณาลองสอบถามใหม่', { size: 'xs', color: muted, margin: 'sm' }));
+  });
+  return reply;
+}
+
 function stockOverviewReply(report, reorderOnly = false, companyName = '', _page = 0, url) {
   const rows = [
     ['SKU ทั้งหมด', fmt(report.totalSkus)], ['มีพร้อมขาย', fmt(report.readySkus)],
@@ -204,6 +219,7 @@ function overviewReply(days, offset = 0) {
   const dayLabels = ['วันนี้', 'เมื่อวาน', 'สองวันก่อน'];
   const subtitle = days.length === 1 ? `รอบจัดส่ง${dayLabels[entries[0].offset]} · ${dateLabel(days[0].date)}` : 'สรุปออเดอร์ตามรอบจัดส่ง · ตัดรอบ 14:00 น.';
   const sections = days.map((day, i) => ({
+    date: day.date,
     heading: days.length > 1 ? `${dayLabels[entries[i].offset]} · ${dateLabel(day.date)}` : undefined,
     rows: [
       ...(days.length > 1 ? [['ออเดอร์ทั้งหมด', fmt(day.total)]] : []),
@@ -271,13 +287,9 @@ function shippingReply(report, issuesOnly = false, notificationTime = null) {
   });
 }
 
-function pendingShippingReply(day, cutoff, url, notify = false) {
-  const reply = card('🚚 กำลังรวบรวมรายงานจัดส่ง', `ประจำวันที่ ${dateLabel(day)}`,
-    [{ rows: [['สถานะ', 'กำลังตรวจออเดอร์จากรายงานจัดส่ง']], detail: 'เปิดลิงก์ดูความคืบหน้าและรายการที่พบได้เลยจ้าาา' }],
-    `ข้อมูลถึง ${cutoff} น. เวลาไทย · ${notify ? 'เมื่อรวบรวมครบจะส่งสรุปกลับเข้ากลุ่ม' : 'เมื่อรวบรวมครบ ลิงก์นี้จะแสดงสรุปทั้งหมด'}`, 'เปิดดูความคืบหน้าได้');
-  reply.message.contents.body.contents.push(text('ดูรายการออเดอร์และความคืบหน้า ›', { size: 'sm', color: accent, weight: 'bold',
-    action: { type: 'uri', label: 'ดูรายการออเดอร์', uri: url } }));
-  return reply;
+function pendingShippingReply() {
+  const text = 'รอสักครู่ กำลังรวบรวมรายการจัดส่งจ้าาา';
+  return { text, message: { type: 'text', text } };
 }
 
 function dailyShippedReply(report, companyName, notificationTime, assetBase, url) {
@@ -334,4 +346,4 @@ function shippingFollowUpReply(groups, date, notificationTime, url) {
   return summary;
 }
 
-module.exports = { orderReply, orderTimelineReply, addShippingIssuesLink, addCompanyHeader, stockReply, overviewReply, salesReply, shippingReply, dailyShippedReply, pendingShippingReply, shippingFollowUpReply, stockOverviewReply, handoffReply, adminRequestReply, card };
+module.exports = { orderReply, orderTimelineReply, addShippingIssuesLink, addOrderMonitorLinks, addCompanyHeader, stockReply, overviewReply, salesReply, shippingReply, dailyShippedReply, pendingShippingReply, shippingFollowUpReply, stockOverviewReply, handoffReply, adminRequestReply, card };

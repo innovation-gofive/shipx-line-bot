@@ -68,7 +68,7 @@ async function createApp({ config, store, shipx, line, tokens = null }) {
   app.post('/shipping-orders', limiter(120, 60000), (req, res) => {
     const token = /^Bearer ([a-f0-9]{64})$/.exec(req.get('authorization') || '')?.[1];
     const report = token && store.shippingReport(token);
-    if (!report || (!config.shippingDateIsDueDate && !['shipped','shipped_scan'].includes(report.orders.kind))) return res.sendStatus(404);
+    if (!report || (!config.shippingDateIsDueDate && report.orders.basis !== 'order_cutoff' && !['shipped','shipped_scan'].includes(report.orders.kind))) return res.sendStatus(404);
     if (report.orders.kind === 'shipped_scan') {
       const job = shippingReports?.get(report.orders.scanId);
       if (!job || job.group_id !== report.groupId || job.company_id !== report.companyId || job.revision !== report.orders.revision) return res.sendStatus(404);

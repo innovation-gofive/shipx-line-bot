@@ -2,8 +2,8 @@ const { SEARCH_ENDPOINT, VARIANT_ENDPOINT, STOCK_ENDPOINT, DAILY_ENDPOINT, SALES
 const { serviceError } = require('./service-error');
 const { parseCommand, interpret, createClassifier, HELP } = require('./intent');
 const { createPresenter } = require('./ai-response');
-const { orderReply, orderTimelineReply, addShippingIssuesLink, addCompanyHeader, stockReply, overviewReply, salesReply, shippingReply, dailyShippedReply, stockOverviewReply, handoffReply, adminRequestReply } = require('./replies');
-const { shippedReportLink, shippingIssuesLink } = require('./shipping-report');
+const { orderReply, orderTimelineReply, addShippingIssuesLink, addOrderMonitorLinks, addCompanyHeader, stockReply, overviewReply, salesReply, shippingReply, dailyShippedReply, stockOverviewReply, handoffReply, adminRequestReply } = require('./replies');
+const { shippedReportLink, shippingIssuesLink, orderMonitorLink } = require('./shipping-report');
 const { helpReply, questionExamplesReply, addChoices, addTimelineNavigation, choiceByKey, relatedChoices, addQuickReplies } = require('./menus');
 const { stockReportLink } = require('./stock-page');
 const { failureReason } = require('./service-error');
@@ -120,7 +120,7 @@ async function answerCommand({ store, shipx, groupId, text, actor = null, questi
     return plain(fallbackConversation(group, feature.label));
   }
   if (!stillAllowed()) return changed();
-  let reply, outcome, issuesReport, deferred = false, configurationRequired = false, accessUnavailable = false;
+  let reply, outcome, issuesReport, overviewReports, deferred = false, configurationRequired = false, accessUnavailable = false;
   audit.endpoint = feature.endpoint;
   try {
     if (command.type === 'order') {
@@ -171,8 +171,11 @@ async function answerCommand({ store, shipx, groupId, text, actor = null, questi
       }
     } else {
       const now = new Date(), offset = command.offset || 0;
-      reply = command.type === 'sales' ? salesReply(await shipx.salesReport(group.company_id, command.days, now, offset)) :
-        overviewReply(await shipx.orderOverview(group.company_id, command.days, now, offset), offset);
+      if (command.type === 'sales') reply = salesReply(await shipx.salesReport(group.company_id, command.days, now, offset));
+      else {
+        overviewReports = await shipx.orderOverview(group.company_id, command.days, now, offset);
+        reply = overviewReply(overviewReports, offset);
+      }
       outcome = 'success';
     }
   } catch (error) {
@@ -201,6 +204,12 @@ async function answerCommand({ store, shipx, groupId, text, actor = null, questi
   if (!stillAllowed()) return changed();
   store.audit({ ...audit, outcome });
   if (reply) {
+    if (deferred) return { ...reply, revision: group.revision };
+    if (overviewReports) {
+      const now = Date.now(), time = bangkokTime.format(new Date(now));
+      addOrderMonitorLinks(reply, overviewReports.map(day => ({ date: day.date, count: day.unpacked,
+        url: orderMonitorLink(store, group, day, time, shipx.config?.origin, now) })));
+    }
     if (issuesReport) {
       const unpackedOnly = command.type === 'shipping';
       addShippingIssuesLink(reply, shippingIssuesLink(store, group, issuesReport, bangkokTime.format(new Date()), shipx.config?.origin,
