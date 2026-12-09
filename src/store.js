@@ -3,6 +3,7 @@ const { createHash, randomBytes, randomUUID } = require('node:crypto');
 const { mkdirSync } = require('node:fs');
 const path = require('node:path');
 const { SupportDesk } = require('./support');
+const { SHIPPING_REPORT_MODE } = require('./shipx');
 const { DEFAULT_NOTIFICATION_TIME, DEFAULT_SHIPPING_SUMMARY_TIME, isNotificationTime } = require('./notification-time');
 const notificationTables = ['notifications', 'shipping_summary_notifications', 'stock_notifications'];
 const reportTokenHash = token => createHash('sha256').update(token).digest('hex');
@@ -45,6 +46,7 @@ class Store {
         id INTEGER PRIMARY KEY AUTOINCREMENT, group_id TEXT NOT NULL REFERENCES groups(id), company_id INTEGER NOT NULL,
         revision INTEGER NOT NULL, day TEXT NOT NULL, cutoff TEXT NOT NULL, source TEXT NOT NULL,
         state TEXT NOT NULL DEFAULT 'listing', page INTEGER NOT NULL DEFAULT 1, total INTEGER, listed INTEGER NOT NULL DEFAULT 0,
+        last_order_id INTEGER NOT NULL DEFAULT 0,
         attempts INTEGER NOT NULL DEFAULT 0, next_attempt INTEGER NOT NULL DEFAULT 0, error TEXT, error_endpoint TEXT,
         notify INTEGER NOT NULL DEFAULT 0, notify_state TEXT NOT NULL DEFAULT 'pending', notify_attempts INTEGER NOT NULL DEFAULT 0,
         notify_next INTEGER NOT NULL DEFAULT 0, retry_key TEXT NOT NULL, payload TEXT, actor TEXT, question TEXT,
@@ -92,6 +94,7 @@ class Store {
       if (!columns.has('stock_alerts_time')) this.db.exec("ALTER TABLE groups ADD COLUMN stock_alerts_time TEXT NOT NULL DEFAULT '09:00'");
       const scanColumns = new Set(this.db.prepare('PRAGMA table_info(shipping_scans)').all().map(column => column.name));
       if (!scanColumns.has('error_endpoint')) this.db.exec('ALTER TABLE shipping_scans ADD COLUMN error_endpoint TEXT');
+      if (!scanColumns.has('last_order_id')) this.db.exec('ALTER TABLE shipping_scans ADD COLUMN last_order_id INTEGER NOT NULL DEFAULT 0');
       if (!scanColumns.has('mode')) {
         this.db.exec("ALTER TABLE shipping_scans ADD COLUMN mode TEXT NOT NULL DEFAULT 'catalog'");
         this.db.exec(`UPDATE shipping_summary_notifications SET payload=NULL,attempts=0,next_attempt=0 WHERE state='pending'
@@ -102,12 +105,13 @@ class Store {
       // Sent notifications and completed report links remain historical snapshots.
       const superseded = this.db.prepare(`SELECT group_id,day FROM shipping_summary_notifications
         WHERE state IN ('pending','failed') AND EXISTS(SELECT 1 FROM shipping_scans s
-          WHERE s.mode<>'platform_history_in_transit' AND s.notify_state<>'cancelled' AND s.source='notification'
+          WHERE s.mode<>? AND s.notify_state<>'cancelled' AND s.source='notification'
             AND s.group_id=shipping_summary_notifications.group_id AND s.company_id=shipping_summary_notifications.company_id
-            AND s.day=shipping_summary_notifications.day)`).all();
+            AND s.day=shipping_summary_notifications.day)`).all(SHIPPING_REPORT_MODE);
       const restartSummary = this.db.prepare("UPDATE shipping_summary_notifications SET payload=NULL,attempts=0,next_attempt=0,state='pending',retry_key=? WHERE group_id=? AND day=?");
       for (const job of superseded) restartSummary.run(randomUUID(), job.group_id, job.day);
-      this.db.exec("UPDATE shipping_scans SET notify_state='cancelled',state=CASE WHEN state IN ('listing','timelines','details') THEN 'cancelled' ELSE state END WHERE mode<>'platform_history_in_transit'");
+      this.db.prepare("UPDATE shipping_scans SET notify_state='cancelled',state=CASE WHEN state IN ('listing','timelines','details') THEN 'cancelled' ELSE state END WHERE mode<>?")
+        .run(SHIPPING_REPORT_MODE);
     });
     // Use a single app replica with SQLite. Recover jobs after an interrupted restart.
     this.db.prepare("UPDATE jobs SET state='pending' WHERE state='processing'").run();

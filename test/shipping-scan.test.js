@@ -1,8 +1,8 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { Store } = require('../src/store');
-const { ShipXClient, SHIPPING_ENDPOINT } = require('../src/shipx');
-const { SHIPPING_HISTORY_ENDPOINT, history } = require('./fixtures/shipping-history');
+const { ShipXClient, SHIPPING_ENDPOINT, SHIPPING_REPORT_MODE } = require('../src/shipx');
+const { catalog, event, timeline } = require('./fixtures/shipping-history');
 const { ShippingScanQueue } = require('../src/shipping-scan');
 const { answerCommand } = require('../src/bot');
 const { createNotifications } = require('../src/notifications');
@@ -18,22 +18,20 @@ const config = { origin: 'http://localhost:3000', shipxBaseUrl: 'https://api.exa
 const cutoff = new Date('2026-12-03T18:00:00+07:00');
 const row = id => ({ orderId: id, companyId: 101, platformOrderId: 'ORDER-' + id, shippingPlatform: id === 5 ? 'TikTok Shop' : 'Shopee',
   expressDelivery: id === 27, orderType: 0, status: 2005, shippingDate: '2026-01-01' });
+const transitFor = url => event(1, { timestamp: url.searchParams.get('startDate'), previousStatusCode: 2003 });
 function setup(t, fetcher) {
   const store = new Store(':memory:'); store.seedDemo(); t.after(() => store.close());
   const sent = [], fixture = { store, sent, now: new Date(cutoff), calls: [] };
   fixture.shipx = new ShipXClient(config, async (url, options) => {
     fixture.calls.push(url.pathname);
     if (fetcher) return fetcher(url, options, fixture);
-    assert.notEqual(url.pathname, SHIPPING_ENDPOINT, 'Never scan the whole company order list');
-    if (url.pathname === SHIPPING_HISTORY_ENDPOINT) {
-      assert.equal(url.searchParams.get('companyId'), '101');
-      fixture.reportCutoff = new Date(url.searchParams.get('toDate'));
-      fixture.reportFrom = Date.parse(url.searchParams.get('fromDate'));
-      return history(Array.from({ length: 29 }, (_, i) => i + 1), { dateCreated: new Date(Math.max(fixture.reportFrom, fixture.reportCutoff.getTime()-1000)).toISOString() });
+    if (url.pathname === SHIPPING_ENDPOINT) {
+      assert.deepEqual(JSON.parse(options.body).companyIds, [101]);
+      return catalog(Array.from({ length: 29 }, (_, i) => row(i + 1)));
     }
+    assert.match(url.pathname, /\/status-history$/);
     const id = Number(url.pathname.split('/').at(-2));
-    if (url.pathname.endsWith('/detail')) return Response.json({data:row(id)});
-    assert.fail('Shipping reports must not request Timeline');
+    return timeline(id, [transitFor(url)]);
   });
   fixture.queue = new ShippingScanQueue({ config, store, shipx: fixture.shipx, line: { push: async (...args) => sent.push(args) }, clock: () => fixture.now });
   fixture.tick = async () => { await fixture.queue.tick(); fixture.now = new Date(fixture.now.getTime() + 1000); };
@@ -64,29 +62,39 @@ test('report discovery and detail progress survive worker restarts and one compl
   f.queue = new ShippingScanQueue({ config, store: f.store, shipx: f.shipx, line: { push: async (...args) => f.sent.push(args) }, clock: () => f.now });
   assert.equal((await f.drain(job.id)).state, 'ready');
   const view = f.queue.view(f.queue.get(job.id));
-  assert.equal(view.job.listed, 29); assert.equal(f.calls.filter(path => path === SHIPPING_HISTORY_ENDPOINT).length, 1);
+  assert.equal(view.job.listed, 29); assert.equal(f.calls.filter(path => path === SHIPPING_ENDPOINT).length, 1);
   assert.equal(view.report.total, 29); assert.deepEqual(view.report.orders.map(order => order.orderNo), Array.from({length:29},(_,i)=>'ORDER-'+(i+1)));
-  assert.equal(f.calls.filter(path => path.endsWith('/status-history')).length, 0);
+  assert.equal(f.calls.filter(path => path.endsWith('/status-history')).length, 29);
   assert.equal(f.sent.length, 1); assert.match(f.sent[0][1].altText, /29 ออเดอร์/);
   await f.tick(); assert.equal(f.sent.length, 1);
   assert.equal(f.sent[0][1].contents.footer.contents.at(-1).text, 'ABC Logistics x APF');
 });
 
 test('transient page timeouts retry the same page and retain finished detail work', async t => {
-  let failed = false;
+  const pages = [];
   const f = setup(t, async (url, options) => {
-    if (url.pathname === SHIPPING_HISTORY_ENDPOINT) {
-      if (!failed) { failed = true; throw Object.assign(new Error('Timeout'), { name: 'TimeoutError' }); }
-      return history([2]);
+    if (url.pathname === SHIPPING_ENDPOINT) {
+      const { pageNumber } = JSON.parse(options.body);
+      pages.push(pageNumber);
+      if (pageNumber === 1) return catalog([row(1)], { hasMore: true, totalCount: 2 });
+      if (pages.length === 2) throw Object.assign(new Error('Timeout'), { name: 'TimeoutError' });
+      return catalog([row(2)], { hasMore: false, totalCount: 2 });
     }
-    if(url.pathname.endsWith('/detail')) return Response.json({data:row(2)});
-    assert.fail('Timeline must not be requested');
+    assert.match(url.pathname, /\/status-history$/);
+    return timeline(Number(url.pathname.split('/').at(-2)), [transitFor(url)]);
   });
   const job = f.queue.request(f.store.group(groupId), cutoff);
-  await f.tick(); assert.equal(f.queue.get(job.id).state, 'listing'); assert.equal(f.queue.get(job.id).attempts, 1);
+  await f.tick();
+  assert.equal(f.queue.get(job.id).listed, 1);
+  f.queue = new ShippingScanQueue({ config, store: f.store, shipx: f.shipx, line: {}, clock: () => f.now });
+  await f.tick();
+  assert.equal(f.queue.get(job.id).state, 'listing');
+  assert.equal(f.queue.get(job.id).attempts, 1);
   assert.equal(f.queue.view(f.queue.get(job.id)).ready, false);
   f.now = new Date(f.now.getTime() + 6000);
-  assert.equal((await f.drain(job.id)).state, 'ready'); assert.equal(f.queue.view(f.queue.get(job.id)).report.total, 1);
+  assert.equal((await f.drain(job.id)).state, 'ready');
+  assert.equal(f.queue.view(f.queue.get(job.id)).report.total, 2);
+  assert.deepEqual(pages, [1, 2, 2]);
   assert.equal(f.sent.length, 0); assert.equal(f.store.support.list().total, 0);
 });
 
@@ -134,9 +142,9 @@ test('a slow scheduled scan completes beyond the 15-minute trigger window withou
 
 test('unverifiable results fail visibly without claiming a partial report is complete', async t => {
   const f = setup(t, async url => {
-    if(url.pathname === SHIPPING_HISTORY_ENDPOINT) return history([1,2]);
-    const id=Number(url.pathname.split('/').at(-2));
-    assert(url.pathname.endsWith('/detail')); return Response.json({data:{...row(id),orderId:id===1?1:99,companyId:id===1?101:202}});
+    if (url.pathname === SHIPPING_ENDPOINT) return catalog([row(1), row(2)]);
+    const id = Number(url.pathname.split('/').at(-2));
+    return timeline(id === 1 ? 1 : 99, [transitFor(url)]);
   });
   const job = f.queue.request(f.store.group(groupId), cutoff);
   assert.equal((await f.drain(job.id)).state, 'failed');
@@ -147,11 +155,11 @@ test('unverifiable results fail visibly without claiming a partial report is com
 test('interactive and scheduled scans finish with only owned orders and audit foreign exclusions once', async t => {
   for (const source of ['reply', 'notification']) {
     const f = setup(t, async url => {
-      if (url.pathname === SHIPPING_HISTORY_ENDPOINT) return history([1,2]);
-      const id = Number(url.pathname.split('/').at(-2));
-      assert(url.pathname.endsWith('/detail'));
-      return Response.json({ data: { ...row(id), companyId: id === 1 ? 101 : 202,
-        ...(id === 2 ? { platformOrderId: 'FOREIGN-ORDER', customerPhone: 'PRIVATE' } : {}) } });
+      if (url.pathname === SHIPPING_ENDPOINT) return catalog([row(1), {
+        ...row(2), companyId: 202, platformOrderId: 'FOREIGN-ORDER', customerPhone: 'PRIVATE',
+      }]);
+      assert.equal(url.pathname, '/api/v1/Order/1/status-history');
+      return timeline(1, [transitFor(url)]);
     });
     const current = f.store.group(groupId);
     f.store.mapGroup(groupId, { companyId: 101, active: true, orderEnabled: true, reportEnabled: true,
@@ -160,15 +168,15 @@ test('interactive and scheduled scans finish with only owned orders and audit fo
     const job = f.queue.request(group, cutoff, source, source === 'reply', 'USER', 'รายงานจัดส่ง');
     assert.equal((await f.drain(job.id)).state, 'ready');
     const view = f.queue.view(f.queue.get(job.id));
-    assert.equal(view.checked, 2); assert.equal(view.report.total, 1);
+    assert.equal(view.checked, 1); assert.equal(view.report.total, 1);
     assert.deepEqual(view.report.orders.map(order => order.orderNo), ['ORDER-1']);
     assert.equal(f.store.support.list().total, 0);
     const exclusion = f.store.audits().filter(item => item.outcome === 'excluded_company');
     assert.equal(exclusion.length, 1); assert.equal(exclusion[0].company_id, 101);
-    assert.equal(exclusion[0].endpoint, '/api/v2/Order/2/detail');
-    assert.match(exclusion[0].detail, /orderId=2; company_mismatch/);
+    assert.equal(exclusion[0].endpoint, SHIPPING_ENDPOINT);
+    assert.match(exclusion[0].detail, /company_mismatch; excluded=1/);
     const saved = f.store.db.prepare('SELECT state,result FROM shipping_scan_orders WHERE scan_id=? AND order_id=2').get(job.id);
-    assert.equal(saved.state, 'done'); assert.equal(saved.result, null);
+    assert.equal(saved, undefined);
     if (source === 'notification') assert.equal(f.queue.scheduled(group, cutoff).total, 1);
     else { assert.equal(f.sent.length, 1); assert.match(f.sent[0][1].altText, /1 ออเดอร์/); }
     assert.doesNotMatch(JSON.stringify({ view, audits: f.store.audits(), sent: f.sent }) + renderShippingScan('ABC', view), /FOREIGN-ORDER|PRIVATE/);
@@ -188,7 +196,7 @@ test('LINE retries the completed card with the same link, payload and retry key'
 test('changing group permissions during a shipping-report lookup cancels data and notifications', async t => {
   const f = setup(t, async (_url, _options, fixture) => {
     fixture.store.mapGroup(groupId, { companyId: 202, active: true, orderEnabled: true, reportEnabled: true, name: 'Other', revision: fixture.store.group(groupId).revision }, 'admin');
-    return history([1]);
+    return catalog([row(1)]);
   });
   const job = f.queue.request(f.store.group(groupId), cutoff, 'reply', true);
   await f.tick(); await f.tick(); assert.equal(f.queue.get(job.id).state, 'cancelled');
@@ -222,72 +230,41 @@ test('fast report verification returns the final LINE card directly without a du
   assert.match(reply.text, /Total: 29/); assert.doesNotMatch(reply.text, /กำลังรวบรวม/);
   const job = f.store.db.prepare('SELECT * FROM shipping_scans').get();
   assert.equal(job.state, 'ready'); assert.equal(job.notify, 0); assert.equal(job.notify_state, 'cancelled');
-  assert.equal(f.calls.filter(path => path === SHIPPING_HISTORY_ENDPOINT).length, 1);
+  assert.equal(f.calls.filter(path => path === SHIPPING_ENDPOINT).length, 1);
   assert.equal(f.calls.length, 30); assert.equal(f.store.support.list().total, 0);
   const link = reply.message.contents.body.contents.find(item => item.action?.type === 'uri').action.uri;
   assert.equal(f.store.shippingReport(new URL(link).hash.slice(1), f.now.getTime()).orders.scanId, job.id);
   await f.tick(); assert.equal(f.sent.length, 0);
 });
 
-test('reports, cards and links complete even when Timeline is unavailable, with no pickup timestamps', async t => {
-  const f = setup(t, async url => {
-    if (url.pathname === SHIPPING_HISTORY_ENDPOINT) {
-      const cutoff = new Date(url.searchParams.get('toDate'));
-      return history([2], { dateCreated: cutoff.toISOString() });
-    }
-    assert.equal(url.pathname, '/api/v2/Order/2/detail', 'No Timeline request is allowed');
-    return Response.json({ data: row(2) });
-  });
-  const reply = await answerCommand({ store: f.store, shipx: f.shipx, shippingReports: f.queue, groupId,
-    text: 'รายงานการจัดส่งวันนี้', actor: 'USER', escalate: true, requestId: 'shipping-history-report' });
-  assert.match(reply.text, /Total: 1/); assert.doesNotMatch(reply.text, /รอแอดมิน|Timeline/);
-  assert.equal(f.store.support.list().total, 0); assert.equal(f.calls.length, 2);
-  const job = f.store.db.prepare('SELECT * FROM shipping_scans').get(), view = f.queue.view(job);
-  assert.equal(job.state, 'ready'); assert.equal(job.mode, 'platform_history_in_transit');
-  assert.deepEqual(view.report.orders, [{ orderNo: 'ORDER-2', channel: 'shopee', type: 'B2C', statusCode: 2005, status: 'กำลังขนส่ง' }]);
-  const html = renderShippingScan('ABC Logistics', view);
-  assert.match(html, /ORDER-2/); assert.doesNotMatch(html, /datetime=|ขนส่งเข้ารับ/);
-  await f.tick(); assert.equal(f.sent.length, 0);
-});
-
-test('LINE reports use scoped order search for platform entries and return the final card without calling V2 detail', async t => {
-  const f = setup(t, async url => {
-    if (url.pathname === SHIPPING_HISTORY_ENDPOINT) {
-      const response = await history([2], { dateCreated: url.searchParams.get('toDate') }).json();
-      response.data.batches[0].items[0].platformOrderId = 'PLATFORM-2';
-      return Response.json(response);
-    }
-    assert.equal(url.pathname, '/api/v2/Order/search');
-    assert.equal(url.searchParams.get('companyIds'), '101');
-    assert.equal(url.searchParams.get('searchText'), 'PLATFORM-2');
-    return Response.json({ data: { data: [{ ...row(2), platformOrderId: 'PLATFORM-2' }], hasMore: false } });
-  });
-  const reply = await answerCommand({ store: f.store, shipx: f.shipx, shippingReports: f.queue, groupId,
-    text: 'ขอดูรายงานจัดส่งวันนี้หน่อย', actor: 'USER', escalate: true, requestId: 'search-shipping-report' });
-  assert.match(reply.text, /Total: 1/); assert.equal(f.store.support.list().total, 0); assert.equal(f.calls.length, 2);
-  const job = f.store.db.prepare('SELECT * FROM shipping_scans').get(), view = f.queue.view(job);
-  assert.equal(job.state, 'ready'); assert.equal(job.error_endpoint, null);
-  assert.match(renderShippingScan('ABC Logistics', view), /PLATFORM-2/);
-  await f.tick(); assert.equal(f.sent.length, 0);
-});
-
-test('interactive and scheduled reports count only current status 2005 with matching status columns and platform totals', async t => {
-  for (const source of ['reply','notification']) {
-    const statuses = { 1: 2004, 2: 2005, 3: 4002, 4: 4001, 5: 2005, 6: 3001, 7: 2005 };
+test('interactive and scheduled reports count transit before later delivery or cancellation', async t => {
+  for (const source of ['reply', 'notification']) {
     const f = setup(t, async url => {
-      if (url.pathname === SHIPPING_HISTORY_ENDPOINT) {
-        const response = await history(Object.keys(statuses).map(Number), { dateCreated: url.searchParams.get('toDate') }).json();
-        response.data.batches[0].items.forEach(item => { item.platformOrderId = 'PLATFORM-' + item.orderId; });
-        return Response.json(response);
+      if (url.pathname === SHIPPING_ENDPOINT) {
+        return catalog([
+          row(1), { ...row(2), status: 4002 }, row(3),
+          { ...row(4), status: 3001 }, { ...row(5), status: 3001 },
+        ]);
       }
-      assert.equal(url.pathname, '/api/v2/Order/search'); assert.equal(url.searchParams.get('companyIds'), '101');
-      const id = Number(url.searchParams.get('searchText').replace('PLATFORM-', ''));
-      return Response.json({ data: { data: [{ ...row(id), platformOrderId: 'PLATFORM-' + id, status: statuses[id], expressDelivery: id === 5, orderType: id === 7 ? 1 : 0 }], hasMore: false } });
+      assert.match(url.pathname, /\/status-history$/);
+      const id = Number(url.pathname.split('/').at(-2));
+      const cancelled = previousStatusCode => event(2, {
+        statusCode: 3001, previousStatusCode, timestamp: url.searchParams.get('endDate'),
+      });
+      const histories = {
+        1: [transitFor(url)],
+        2: [transitFor(url)],
+        3: [],
+        4: [transitFor(url), cancelled(2005)],
+        5: [cancelled(2003)],
+      };
+      return timeline(id, histories[id]);
     });
     if (source === 'reply') {
       const reply = await answerCommand({ store: f.store, shipx: f.shipx, shippingReports: f.queue, groupId,
-        text: 'รายงานการจัดส่งวันนี้', actor: 'USER', escalate: true, requestId: 'current-status-report' });
-      assert.match(reply.text, /สรุปออเดอร์กำลังขนส่ง/); assert.match(reply.text, /Total: 3/);
+        text: 'ออเดอร์ไหนเปลี่ยนเป็นกำลังขนส่งวันนี้', actor: 'USER', escalate: true, requestId: 'transit-report' });
+      assert.match(reply.text, /นับออเดอร์ที่เปลี่ยนเป็นกำลังขนส่ง/);
+      assert.match(reply.text, /Total: 3/);
       assert.equal(f.store.support.list().total, 0);
     } else {
       const group = f.store.group(groupId);
@@ -295,42 +272,45 @@ test('interactive and scheduled reports count only current status 2005 with matc
         shippingSummaryEnabled: true, shippingSummaryTime: '18:00', revision: group.revision }, 'admin');
       const scheduler = createNotifications({ config, store: f.store, shipx: f.shipx, shippingReports: f.queue,
         line: { push: async (...args) => f.sent.push(args) }, clock: () => f.now });
-      await scheduler.tick(); const job = f.store.db.prepare('SELECT id FROM shipping_scans').get();
-      await f.drain(job.id); f.now = new Date(f.now.getTime() + 5000); await scheduler.tick();
-      assert.equal(f.sent.length, 1); assert.match(f.sent[0][1][0].altText, /3 ออเดอร์/);
-      assert.match(JSON.stringify(f.sent[0][1][0]), /สรุปออเดอร์กำลังขนส่ง/);
+      await scheduler.tick();
+      const job = f.store.db.prepare('SELECT id FROM shipping_scans').get();
+      await f.drain(job.id);
+      f.now = new Date(f.now.getTime() + 5000);
+      await scheduler.tick();
+      assert.equal(f.sent.length, 1);
+      assert.match(f.sent[0][1][0].altText, /3 ออเดอร์/);
     }
     const job = f.store.db.prepare('SELECT * FROM shipping_scans').get(), view = f.queue.view(job);
-    assert.deepEqual(view.report.orders.map(order => order.orderNo), ['PLATFORM-2','PLATFORM-5','PLATFORM-7']);
-    assert.deepEqual([view.report.total, view.report.shopee, view.report.express, view.report.b2b], [3,1,1,1]);
-    assert(view.report.orders.every(order => order.statusCode === 2005));
+    assert.equal(job.mode, SHIPPING_REPORT_MODE);
+    assert.deepEqual(view.report.orders.map(order => order.orderNo), ['ORDER-1', 'ORDER-2', 'ORDER-4']);
     const html = renderShippingScan('ABC Logistics', view);
-    assert.match(html, /สถานะเมื่อตรวจข้อมูล/); assert.doesNotMatch(html, /PLATFORM-[1346]\b/);
-    assert.equal(f.calls.length, 8);
+    assert.match(html, /วัน–เวลาเข้า “กำลังขนส่ง”/);
+    assert.doesNotMatch(html, /ORDER-[35]\b/);
+    assert.equal(f.calls.length, 6);
   }
 });
 
-test('failed report audits and Admin handoffs retain the actual detail endpoint and sanitized field reason', async t => {
+test('failed report audits and Admin handoffs retain the actual Timeline endpoint and sanitized reason', async t => {
   const f = setup(t, async url => {
-    if (url.pathname === SHIPPING_HISTORY_ENDPOINT) return history([2], { dateCreated: url.searchParams.get('toDate') });
-    assert.equal(url.pathname, '/api/v2/Order/2/detail');
-    return Response.json({ data: { ...row(2), orderId: 99, companyId: 202, customerPhone: 'PRIVATE' } });
+    if (url.pathname === SHIPPING_ENDPOINT) return catalog([row(2)]);
+    assert.equal(url.pathname, '/api/v1/Order/2/status-history');
+    return timeline(2, [event(1, { timestamp: null, triggeredBy: 'PRIVATE' })]);
   });
   const reply = await answerCommand({ store: f.store, shipx: f.shipx, shippingReports: f.queue, groupId,
     text: 'รายงานจัดส่งวันนี้', actor: 'USER', escalate: true, requestId: 'diagnostic-shipping-report' });
   assert.match(reply.text, /แอดมิน/); assert.equal(f.store.support.list().total, 1);
   const job = f.store.db.prepare('SELECT * FROM shipping_scans').get();
-  assert.equal(job.error_endpoint, '/api/v2/Order/2/detail'); assert.match(job.error, /company_mismatch/);
+  assert.equal(job.error_endpoint, '/api/v1/Order/2/status-history'); assert.match(job.error, /shipping_transition_time_not_verified/);
   const audits = f.store.audits().filter(item => item.action === 'report.daily_shipped' && item.outcome === 'upstream_error');
   assert(audits.length >= 2);
-  for (const audit of audits) { assert.equal(audit.endpoint, job.error_endpoint); assert.match(audit.detail, /company_mismatch/); }
-  assert.doesNotMatch(JSON.stringify(reply), /PRIVATE|company_mismatch/);
+  for (const audit of audits) { assert.equal(audit.endpoint, job.error_endpoint); assert.match(audit.detail, /shipping_transition_time_not_verified/); }
+  assert.doesNotMatch(JSON.stringify(reply), /PRIVATE|shipping_transition_time_not_verified/);
 });
 
 test('the fast response budget preserves completed orders and resumes only unfinished work without a timeout retry', async t => {
   let block = true;
   const f = setup(t, async (url, options) => {
-    if (url.pathname === SHIPPING_HISTORY_ENDPOINT) return history([1, 2]);
+    if (url.pathname === SHIPPING_ENDPOINT) return catalog([row(1), row(2)]);
     const id = Number(url.pathname.split('/').at(-2));
     if (id === 2 && block) {
       await new Promise((resolve, reject) => {
@@ -338,8 +318,8 @@ test('the fast response budget preserves completed orders and resumes only unfin
         options.signal.addEventListener('abort', () => { clearTimeout(timer); reject(options.signal.reason); }, { once: true });
       });
     }
-    if (url.pathname.endsWith('/detail')) return Response.json({ data: row(id) });
-    assert.fail('Timeline must not be requested');
+    assert.match(url.pathname, /\/status-history$/);
+    return timeline(id, [transitFor(url)]);
   });
   const job = f.queue.request(f.store.group(groupId), cutoff);
   const partial = await f.queue.runFast(job, 80);
@@ -348,9 +328,9 @@ test('the fast response budget preserves completed orders and resumes only unfin
   assert.equal(f.queue.view(partial).report.total, 1);
   block = false; await f.drain(job.id);
   assert.equal(f.queue.view(f.queue.get(job.id)).report.total, 2);
-  assert.equal(f.calls.filter(path => path === SHIPPING_HISTORY_ENDPOINT).length, 1);
-  assert.equal(f.calls.filter(path => path === '/api/v2/Order/1/detail').length, 1);
-  assert.equal(f.calls.filter(path => path === '/api/v2/Order/2/detail').length, 2);
+  assert.equal(f.calls.filter(path => path === SHIPPING_ENDPOINT).length, 1);
+  assert.equal(f.calls.filter(path => path === '/api/v1/Order/1/status-history').length, 1);
+  assert.equal(f.calls.filter(path => path === '/api/v1/Order/2/status-history').length, 2);
   assert.equal(f.store.support.list().total, 0);
 });
 
@@ -384,7 +364,7 @@ test('upgrading cancels old catalog scans but preserves ready links and does not
   const retry = store.db.prepare('SELECT payload,attempts,next_attempt FROM shipping_summary_notifications').get();
   assert.deepEqual({ ...retry }, { payload: null, attempts: 0, next_attempt: 0 });
   const replacement = queue.request(store.group(groupId), instant);
-  assert.notEqual(replacement.id, active); assert.notEqual(replacement.id, ready); assert.equal(replacement.mode, 'platform_history_in_transit');
+  assert.notEqual(replacement.id, active); assert.notEqual(replacement.id, ready); assert.equal(replacement.mode, SHIPPING_REPORT_MODE);
   store.db.prepare("UPDATE shipping_summary_notifications SET payload='new-payload',attempts=1,next_attempt=456").run();
   store.close(); store = null; store = new Store(filename);
   assert.deepEqual({ ...store.db.prepare('SELECT payload,attempts,next_attempt FROM shipping_summary_notifications').get() },
@@ -393,7 +373,7 @@ test('upgrading cancels old catalog scans but preserves ready links and does not
 
 test('switching report lookup restarts only unsent summaries once and preserves already-sent notifications', t => {
   const directory = mkdtempSync(join(tmpdir(), 'shipx-history-return-'));
-  const scenarios = ['history_latest','platform_history','platform_history_search'].flatMap(mode => ['pending','failed','sent'].map(state => ({ mode, state })));
+  const scenarios = ['history_latest','platform_history','platform_history_search','platform_history_in_transit'].flatMap(mode => ['pending','failed','sent'].map(state => ({ mode, state })));
   const filenames = scenarios.map(({ mode, state }) => join(directory, mode + '-' + state + '.sqlite'));
   let store;
   t.after(() => {

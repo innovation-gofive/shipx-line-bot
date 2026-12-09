@@ -13,6 +13,7 @@ const shippingWords = /(?:ต้อง|กำหนด|รอ|เตรียม
 const shippedReportWords = /(?:สรุป|รายงาน).*(?:การจัดส่ง|จัดส่ง(?:รายวัน|วันนี้)|ส่งออก|ส่ง(?:ไป)?แล้ว)|(?:ส่งออก|จัดส่งแล้ว|ส่งไปแล้ว)\s*(?:วันนี้|เมื่อวาน(?:ซืน)?)?\s*(?:กี่|เท่าไหร่|เท่าไร)/;
 const rankingWords = /ขายดี|อันดับ|bestseller|top.?sell/i;
 const dueReportWords = /(?:ต้อง|กำหนด|รอ|เตรียม|ครบกำหนด)\s*(?:จัด)?ส่ง|แพ[็คก]|หยิบ|ยังไม่|ค้าง/;
+const transitChangeWords = /(?:เปลี่ยน|อัปเดต|อัพเดต|เข้า)(?:\s*สถานะ)?\s*(?:เป็น\s*)?กำลังขนส่ง/;
 const issueWords = /ปัญหา|ยังไม่|ยังไม่ได้|ไม่เสร็จ|ค้าง|เตือน|\b(?:issues|problem|unfinished)\b/i;
 const timelineWords = /ไทม์?ไลน์|ประวัติ(?:การเปลี่ยน)?สถานะ|ประวัติออเดอร์|แต่ละสถานะ|\btime\s*line\b|\bhistory\b/i;
 const unsupportedDates = /สัปดาห์|อาทิตย์|เดือน|ปีนี้|ปีก่อน|ตั้งแต่|\d{4}-\d{2}-\d{2}|\d{1,2}\/\d{1,2}|\b(?:week|month|year)\b/i;
@@ -56,7 +57,7 @@ function reportPeriod(text) {
 }
 
 function hasShipXTopic(text) {
-  if (/ออเดอร์|ออร์เดอร์|คำสั่งซื้อ|พัสดุ|สต[๊็]อก|สต็อค|สินค้า|ยอดขาย|รายได้|แพ[็คก]|หยิบ|คลัง|จัดส่ง|กำหนดส่ง|มอนิเตอร์|reorder|\b(?:orders?|tracking|stock|sku|barcode|sales|shipping|dispatch|pack(?:ed|ing)?|inventory|monitor)\b/i.test(text)) return true;
+  if (/ออเดอร์|ออร์เดอร์|คำสั่งซื้อ|พัสดุ|สต[๊็]อก|สต็อค|สินค้า|ยอดขาย|รายได้|แพ[็คก]|หยิบ|คลัง|จัดส่ง|กำหนดส่ง|กำลังขนส่ง|มอนิเตอร์|reorder|\b(?:orders?|tracking|stock|sku|barcode|sales|shipping|dispatch|pack(?:ed|ing)?|inventory|monitor)\b/i.test(text)) return true;
   if (/^(?:help|วิธีใช้|ช่วยเหลือ|มอนิเตอร์|monitor|สรุป|รายงาน|ภาพรวม|overview|report|pending)(?:\s*(?:วันนี้|เมื่อวาน(?:ซืน)?|ย้อนหลัง|ล่าสุด|last|today|yesterday|[23]|วัน|days?|ให้หน่อย|หน่อย|ครับ|ค่ะ))*$/i.test(text.trim())) return true;
   return parts(text).refs.length === 1 && (/สถานะ|ถึงไหน|เหลือ.*(?:เท่าไหร่|เท่าไร|กี่)|\bstatus\b/i.test(text) || timelineWords.test(text));
 }
@@ -95,7 +96,7 @@ function parseCommand(text) {
   if (!refs.length && /คืบหน้า.*แพ[็คก]|แพ[็คก].*(?:กี่|เท่าไหร่|เท่าไร|เสร็จ)/i.test(clean)) return route(issueWords.test(clean) ? 'shipping_issues' : 'shipping', clean, refs);
   if ((stockWords.test(clean) || /บาร์โค้ด|\bbarcode\b/i.test(clean)) && !orderWords.test(clean)) return route('stock', clean, refs);
   if (salesWords.test(clean) && !stockWords.test(clean)) return route('sales', clean, refs);
-  if (!refs.length && shippedReportWords.test(clean) && !dueReportWords.test(clean)) return route('daily_shipped', clean, refs);
+  if (!refs.length && (shippedReportWords.test(clean) || transitChangeWords.test(clean)) && !dueReportWords.test(clean)) return route('daily_shipped', clean, refs);
   if (!refs.length && shippingWords.test(clean)) return route(issueWords.test(clean) ? 'shipping_issues' : 'shipping', clean, refs);
   if (refs.length === 1 && orderWords.test(clean) && !stockWords.test(clean) && !/สรุป|รายงาน|ภาพรวม|\b(?:report|overview)\b/i.test(clean)) return route('order', clean, refs);
   if ((summaryWords.test(clean) || (!refs.length && /(?:ออเดอร์|ออร์เดอร์|\borders?\b).*(?:วันนี้|\btoday\b)/i.test(clean))) && !stockWords.test(clean)) return route('overview', clean, refs);
@@ -113,7 +114,7 @@ const toolsByType = {
   sales: ['get_sales_report', 'Read sales totals for the requested period.'],
   shipping: ['get_shipping_progress', 'Read orders scheduled for shipping on a date, calculate how many are due, packed, not yet packed, shipped, and percentage packed.'],
   shipping_issues: ['get_shipping_issues', 'Find scheduled-shipping orders that are not packed or have an issue and need attention before shipping.'],
-  daily_shipped: ['get_daily_shipped', 'Count distinct successful, non-cancelled full-box shipping scans in the company shipping-report history on the requested Bangkok day up to the cutoff, only when the verified current order status is exactly 2005 (InTransit). Exclude ready-to-ship, partially shipped 4001, delivered 4002 and every other status. Use the report batch date without querying transition timelines.'],
+  daily_shipped: ['get_daily_shipped', 'Count orders that entered status 2005 (InTransit) during the requested Bangkok day up to the cutoff, based on ShipX status history. Count each order once, regardless of its prior or current status.'],
   help: ['show_help', 'Use for unclear, unsupported, or unrelated questions.'],
 };
 function createClassifier(config, fetcher = fetch) {

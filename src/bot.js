@@ -1,4 +1,4 @@
-const { SEARCH_ENDPOINT, VARIANT_ENDPOINT, STOCK_ENDPOINT, DAILY_ENDPOINT, SALES_ENDPOINT, SHIPPING_ENDPOINT, SHIPPING_HISTORY_ENDPOINT, ORDER_TIMELINE_ENDPOINT, reportDates } = require('./shipx');
+const { SEARCH_ENDPOINT, VARIANT_ENDPOINT, STOCK_ENDPOINT, DAILY_ENDPOINT, SALES_ENDPOINT, SHIPPING_ENDPOINT, ORDER_TIMELINE_ENDPOINT, reportDates } = require('./shipx');
 const { serviceError } = require('./service-error');
 const { parseCommand, interpret, createClassifier, HELP } = require('./intent');
 const { createPresenter } = require('./ai-response');
@@ -25,7 +25,7 @@ const features = {
   sales: { permission: 'report_enabled', action: 'report.sales', endpoint: SALES_ENDPOINT, label: 'ดูรายงานยอดขาย' },
   shipping: { permission: 'report_enabled', action: 'report.shipping', endpoint: SHIPPING_ENDPOINT, label: 'ดูความคืบหน้าการจัดส่ง' },
   shipping_issues: { permission: 'report_enabled', action: 'report.shipping_issues', endpoint: SHIPPING_ENDPOINT, label: 'ดูออเดอร์ที่ต้องติดตาม' },
-  daily_shipped: { permission: 'report_enabled', action: 'report.daily_shipped', endpoint: SHIPPING_HISTORY_ENDPOINT, label: 'ดูรายงานจัดส่งรายวัน' },
+  daily_shipped: { permission: 'report_enabled', action: 'report.daily_shipped', endpoint: SHIPPING_ENDPOINT, label: 'ดูรายงานจัดส่งรายวัน' },
 };
 function active(group) { return !!(group?.active && group.bot_present && group.company_id); }
 async function answerCommand({ store, shipx, groupId, text, actor = null, question, classify = null, present = null, chat = null, actionPage = 0, escalate = false, requestId = null, quickReplyEnabled = false, shippingReports = null }) {
@@ -154,7 +154,7 @@ async function answerCommand({ store, shipx, groupId, text, actor = null, questi
         if (!stillAllowed()) return changed();
         const view = shippingReports.view(job);
         audit.reference = `SCAN-${job.id}`;
-        if (view.failed) { shippingReports.useInline(job); throw serviceError('ShipX', job.error_endpoint || SHIPPING_HISTORY_ENDPOINT, job.error || 'shipping_scan_failed'); }
+        if (view.failed) { shippingReports.useInline(job); throw serviceError('ShipX', job.error_endpoint || SHIPPING_ENDPOINT, job.error || 'shipping_scan_failed'); }
         if (view.ready) {
           shippingReports.useInline(job);
           reply = dailyShippedReply(view.report, group.company_name, bangkokTime.format(new Date(job.cutoff)), shipx.config?.origin, shippingReports.link(job));
