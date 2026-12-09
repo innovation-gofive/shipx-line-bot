@@ -59,10 +59,10 @@ function renderShippedReport({ companyName, day, time, orders, basis }) {
     ${basis === 'platform_history' ? '<p class="report-time">อ้างอิงรายการสแกนส่งออกครบทุกกล่องจากรายงานจัดส่งของ ShipX</p>' : ''}
     ${basis === 'platform_history' ? '<p class="report-notice">รายงานเก่านี้ยังไม่กรองสถานะกำลังขนส่ง กรุณาขอรายงานใหม่จาก Shiny เพื่อใช้เงื่อนไขล่าสุด</p>' : ''}
     ${inTransitOnly ? '<p class="report-time">เฉพาะสถานะกำลังขนส่งเมื่อตรวจข้อมูล · อ้างอิงรายการในรายงานสแกนของวันที่เลือก</p>' : ''}
-    ${transitions ? `<p class="report-time">${basis === 'history_latest_transition' ? 'คัดจากรายงานจัดส่ง โดยใช้วันที่เข้าสถานะกำลังขนส่งล่าสุด · ' : ''}เวลาอ้างอิงจากประวัติการเปลี่ยนสถานะใน ShipX</p>` : ''}
+    ${transitions ? `<p class="report-time">${basis === 'history_latest_transition' ? 'คัดจากรายงานจัดส่ง โดยใช้วันที่เข้าสถานะกำลังขนส่งล่าสุด · ' : ''}วัน–เวลาขนส่งเข้ารับอ้างอิงเวลาใน Timeline ที่ ShipX บันทึกเปลี่ยนเป็น “กำลังขนส่ง”</p>` : ''}
     <p class="report-total"><strong>${number.format(orders.length)}</strong> ออเดอร์</p></header>
     ${channels.map(group => `<section class="order-group"><h2>${group.name}<span>${number.format(group.rows.length)} ออเดอร์</span></h2>
-      <div class="order-table"><table class="shipped-orders" aria-label="${inTransitOnly ? 'ออเดอร์กำลังขนส่ง' : 'ออเดอร์ที่จัดส่งแล้ว'} ${group.name}"><thead><tr><th scope="col">เลขออเดอร์</th><th scope="col">ประเภท</th>${inTransitOnly ? '<th scope="col">สถานะเมื่อตรวจข้อมูล</th>' : ''}${transitions ? '<th scope="col">วัน–เวลาเข้า “กำลังขนส่ง” (เวลาไทย)</th>' : ''}</tr></thead>
+      <div class="order-table"><table class="shipped-orders" aria-label="${inTransitOnly ? 'ออเดอร์กำลังขนส่ง' : 'ออเดอร์ที่จัดส่งแล้ว'} ${group.name}"><thead><tr><th scope="col">เลขออเดอร์</th><th scope="col">ประเภท</th>${inTransitOnly ? '<th scope="col">สถานะเมื่อตรวจข้อมูล</th>' : ''}${transitions ? '<th scope="col">วัน–เวลาขนส่งเข้ารับ (เวลาไทย)</th>' : ''}</tr></thead>
       <tbody>${group.rows.map(order => `<tr><td>${escape(order.orderNo)}</td><td>${escape(order.type)}</td>${inTransitOnly ? `<td><span class="report-status">${order.statusCode === 2005 ? 'กำลังขนส่ง' : 'ยังไม่ยืนยันสถานะ'}</span></td>` : ''}${transitions ? `<td>${order.shippedAt && Number.isFinite(Date.parse(order.shippedAt)) ? `<time datetime="${escape(order.shippedAt)}">${escape(transitionClock.format(new Date(order.shippedAt)))}</time>` : '—'}</td>` : ''}</tr>`).join('')}</tbody></table></div></section>`).join('')}`;
 }
 

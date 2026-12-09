@@ -3,7 +3,7 @@ const { shippingReply, addShippingIssuesLink, addCompanyHeader, dailyShippedRepl
 const { shippedReportLink, shippingIssuesLink } = require('./shipping-report');
 const { stockReportLink } = require('./stock-page');
 const { addChoices } = require('./menus');
-const { reportDates, SHIPPING_ENDPOINT } = require('./shipx');
+const { reportDates, SHIPPING_ENDPOINT, SHIPPING_HISTORY_ENDPOINT } = require('./shipx');
 const { createPresenter } = require('./ai-response');
 const { failureReason } = require('./service-error');
 const { NOTIFICATION_TIME_ZONE } = require('./notification-time');
@@ -76,8 +76,8 @@ function createNotifications({ config, store, shipx, line, shippingReports = nul
             config.shippingDateIsDueDate ? shipx.shippingFollowUp(job.company_id, cutoff, stopSignal.signal) : null,
           ]);
           if (!matches()) { finish('cancelled'); return; }
-          for (const [part, result] of [['shipped', shipped], ['due', due]]) {
-            if (result.status === 'rejected') audit('upstream_error', result.reason?.endpoint || SHIPPING_ENDPOINT, `${part}: ${failureReason(result.reason)}`);
+          for (const [part, result, endpoint] of [['shipped', shipped, SHIPPING_HISTORY_ENDPOINT], ['due', due, SHIPPING_ENDPOINT]]) {
+            if (result.status === 'rejected') audit('upstream_error', result.reason?.endpoint || endpoint, `${part}: ${failureReason(result.reason)}`);
           }
           const report = shipped.status === 'fulfilled' ? shipped.value : null;
           const followUp = due.status === 'fulfilled' ? due.value : null;
@@ -139,7 +139,7 @@ function createNotifications({ config, store, shipx, line, shippingReports = nul
       if (error.code === 'shipping_scan_pending') {
         store.db.prepare(`UPDATE ${table} SET attempts=MAX(0,attempts-1),next_attempt=? WHERE group_id=? AND day=?`)
           .run(now.getTime() + 5000, group.id, day);
-        if (!job.next_attempt) audit('processing', SHIPPING_ENDPOINT);
+        if (!job.next_attempt) audit('processing', SHIPPING_HISTORY_ENDPOINT);
         return;
       }
       if (stopping && (isSummary || kind === stockAlert) && stopSignal.signal.aborted && error.name === 'AbortError') {

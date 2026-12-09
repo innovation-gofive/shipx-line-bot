@@ -1,4 +1,4 @@
-const { orderStatus, IN_TRANSIT_STATUS } = require('./status');
+const { orderStatus } = require('./status');
 const { serviceError } = require('./service-error');
 const ORDER_TIMELINE_ENDPOINT = '/api/v1/Order/{orderId}/status-history';
 const TIMELINE_PAGE_SIZE = 10;
@@ -27,13 +27,12 @@ async function fetchOrderEvents(client, orderId, signal, range) {
     signal?.throwIfAborted();
     const json = await client.get(endpoint, { pageNumber, pageSize: 100, sortDirection: 'asc',
       ...(range ? { startDate: range.from, endDate: range.to } : {}) }, signal);
-    const timeline = range && json.data?.timeline === null ? [] : json.data?.timeline;
-    if (json.data?.orderId !== orderId || !Array.isArray(timeline) || timeline.length > 100) throw error('order_history_not_verified');
-    for (const item of timeline) {
+    if (json.data?.orderId !== orderId || !Array.isArray(json.data.timeline) || json.data.timeline.length > 100) throw error('order_history_not_verified');
+    for (const item of json.data.timeline) {
       if (!Number.isSafeInteger(item?.eventId) || item.eventId < 1 || seen.has(item.eventId) || !Number.isSafeInteger(item.statusCode)) throw error('order_history_event_not_verified');
       seen.add(item.eventId);
       const timestamp = timelineTimestamp(item.timestamp);
-      if (timestamp && !range) {
+      if (timestamp && /(?:Z|[+-]\d{2}:\d{2})$/i.test(timestamp)) {
         const instant = Date.parse(timestamp);
         if (instant < lastTimestamp) throw error('order_history_sort_not_verified');
         lastTimestamp = instant;
@@ -42,7 +41,7 @@ async function fetchOrderEvents(client, orderId, signal, range) {
       if (item.eventType === 'PACKED_STATUS_PRESERVED' || (item.previousStatusCode === item.statusCode && item.eventType !== 'ORDER_CREATED')) continue;
       events.push({ statusCode: item.statusCode, previousStatusCode: item.previousStatusCode, eventType: item.eventType, timestamp });
     }
-    if (timeline.length < 100) return events;
+    if (json.data.timeline.length < 100) return events;
   }
   throw error('order_history_scan_limit');
 }
@@ -51,30 +50,4 @@ async function fetchOrderTimeline(client, orderId, signal) {
   return (await fetchOrderEvents(client, orderId, signal)).map(({ statusCode, timestamp }) => ({ status: orderStatus(statusCode).label, timestamp }));
 }
 
-async function fetchShippingTransitions(client, orderId, windows, signal) {
-  const ranges = windows.map(({ day, cutoff }) => {
-    const from = day + 'T00:00:00+07:00';
-    return { from, start: Date.parse(from), end: cutoff.getTime(), latest: null };
-  });
-  const first = ranges.reduce((a, b) => a.start <= b.start ? a : b);
-  const last = Math.max(...ranges.map(range => range.end));
-  const events = await fetchOrderEvents(client, orderId, signal, { from: first.from, to: new Date(last).toISOString() });
-  const endpoint = ORDER_TIMELINE_ENDPOINT.replace('{orderId}', String(orderId));
-  for (const event of events) {
-    if (event.statusCode !== IN_TRANSIT_STATUS || event.eventType === 'ORDER_CREATED') continue;
-    const timestamp = Date.parse(event.timestamp);
-    if (!Number.isFinite(timestamp)) throw serviceError('ShipX', endpoint, 'shipping_transition_time_not_verified');
-    const matching = ranges.filter(range => range.start <= timestamp && timestamp <= range.end);
-    if (!matching.length) continue;
-    // ShipX allows a null previous status on the first recorded event.
-    if (!Number.isSafeInteger(event.previousStatusCode) && event.eventType !== 'STATUS_CHANGED') {
-      throw serviceError('ShipX', endpoint, 'shipping_transition_not_verified');
-    }
-    for (const range of matching) {
-      if (range.latest === null || timestamp > Date.parse(range.latest)) range.latest = event.timestamp;
-    }
-  }
-  return ranges.map(range => range.latest);
-}
-
-module.exports = { fetchOrderTimeline, fetchOrderEvents, fetchShippingTransitions, timelineTimestamp, ORDER_TIMELINE_ENDPOINT, TIMELINE_PAGE_SIZE, TIMELINE_MAX_PAGES };
+module.exports = { fetchOrderTimeline, fetchOrderEvents, timelineTimestamp, ORDER_TIMELINE_ENDPOINT, TIMELINE_PAGE_SIZE, TIMELINE_MAX_PAGES };

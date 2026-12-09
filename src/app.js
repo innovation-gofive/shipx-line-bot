@@ -20,7 +20,7 @@ const { stockReportPage } = require('./stock-page');
 const { stockCoverage, stockStatus } = require('./stock-report');
 const { stockExportFilename, stockWorkbook } = require('./stock-export');
 const { DEFAULT_NOTIFICATION_TIME, DEFAULT_SHIPPING_SUMMARY_TIME, NOTIFICATION_TIME_ZONE } = require('./notification-time');
-const { isCompanyId, COMPANY_ENDPOINT, SEARCH_ENDPOINT, STOCK_ENDPOINT, DAILY_ENDPOINT, SALES_ENDPOINT, SHIPPING_ENDPOINT, ORDER_TIMELINE_ENDPOINT } = require('./shipx');
+const { isCompanyId, COMPANY_ENDPOINT, SEARCH_ENDPOINT, STOCK_ENDPOINT, DAILY_ENDPOINT, SALES_ENDPOINT, SHIPPING_ENDPOINT, SHIPPING_HISTORY_ENDPOINT } = require('./shipx');
 const deriveKey = promisify(scrypt);
 const hash = value => createHash('sha256').update(value).digest('hex');
 const fail = (message, status = 400) => Object.assign(new Error(message), { status });
@@ -43,7 +43,7 @@ function limiter(max, windowMs) {
 async function createApp({ config, store, shipx, line, tokens = null }) {
   const app = express(), salt = randomBytes(32), passwordKey = await deriveKey(config.adminPassword, salt, 64);
   const classify = createClassifier(config), present = createPresenter(config), chat = createChatter(config);
-  const shippingReports = !config.demo && typeof shipx.shippingOrderPage === 'function' && typeof shipx.shippingOrderTransition === 'function'
+  const shippingReports = !config.demo && typeof shipx.shippingCandidates === 'function' && typeof shipx.shippingCandidateResult === 'function'
     ? new ShippingScanQueue({ config, store, shipx, line }) : null;
   const worker = createWorker({ config, store, shipx, line, classify, present, shippingReports, chat });
   const notifications = createNotifications({ config, store, shipx, line, present, tokens, shippingReports });
@@ -244,7 +244,7 @@ async function createApp({ config, store, shipx, line, tokens = null }) {
     stockEndpoint: STOCK_ENDPOINT, overviewEndpoint: DAILY_ENDPOINT, salesEndpoint: SALES_ENDPOINT,
     shippingEndpoint: SHIPPING_ENDPOINT, shippingDateConfirmed: config.demo || !!config.shippingDateIsDueDate,
     notificationTime: DEFAULT_NOTIFICATION_TIME, notificationTimeZone: NOTIFICATION_TIME_ZONE,
-    shippingHistoryEndpoint: ORDER_TIMELINE_ENDPOINT, shippingSummaryTime: DEFAULT_SHIPPING_SUMMARY_TIME,
+    shippingHistoryEndpoint: SHIPPING_HISTORY_ENDPOINT, shippingSummaryTime: DEFAULT_SHIPPING_SUMMARY_TIME,
     });
   });
   app.post('/api/admin/ai/test', limiter(3, 60000), async (req, res) => {
