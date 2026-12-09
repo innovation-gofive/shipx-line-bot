@@ -17,7 +17,8 @@ const { choiceByKey } = require('./menus');
 const { shippingReportPage, renderShippingReport, renderShippingScan } = require('./shipping-report');
 const { ShippingScanQueue } = require('./shipping-scan');
 const { stockReportPage } = require('./stock-page');
-const { stockCoverage } = require('./stock-report');
+const { stockCoverage, stockStatus } = require('./stock-report');
+const { stockExportFilename, stockWorkbook } = require('./stock-export');
 const { DEFAULT_NOTIFICATION_TIME, DEFAULT_SHIPPING_SUMMARY_TIME, NOTIFICATION_TIME_ZONE } = require('./notification-time');
 const { isCompanyId, COMPANY_ENDPOINT, SEARCH_ENDPOINT, STOCK_ENDPOINT, DAILY_ENDPOINT, SALES_ENDPOINT, SHIPPING_ENDPOINT, ORDER_TIMELINE_ENDPOINT } = require('./shipx');
 const deriveKey = promisify(scrypt);
@@ -82,11 +83,22 @@ async function createApp({ config, store, shipx, line, tokens = null }) {
     res.set({ 'Cache-Control': 'no-store', 'X-Robots-Tag': 'noindex, nofollow, noarchive' }); next();
   });
   app.get('/stock-details', (req, res) => res.type('html').send(stockReportPage()));
-  app.post('/stock-details', limiter(120, 60000), (req, res) => {
+  const requireStockReport = (req, res, next) => {
     const token = /^Bearer ([a-f0-9]{64})$/.exec(req.get('authorization') || '')?.[1];
     const report = token && store.stockReport(token);
     if (!report) return res.sendStatus(404);
-    res.json({ ...report, items: report.items.map(item => ({ ...item, coverage: stockCoverage(item) })) });
+    res.locals.stock = { token, report };
+    next();
+  };
+  app.post('/stock-details', limiter(120, 60000), requireStockReport, (req, res) => {
+    const { report } = res.locals.stock;
+    res.json({ ...report, items: report.items.map(item => ({ ...item, status: stockStatus(item), coverage: stockCoverage(item) })) });
+  });
+  app.post('/stock-details/export.xlsx', limiter(12, 60000), requireStockReport, async (req, res) => {
+    const { token, report } = res.locals.stock;
+    const data = await stockWorkbook(report);
+    if (!store.stockReport(token)) return res.sendStatus(404);
+    res.attachment(stockExportFilename(report.at)).send(Buffer.from(data));
   });
   app.post('/webhook', express.raw({ type: 'application/json', limit: '1mb' }), (req, res) => {
     if (config.demo) return res.status(503).json({ error: 'Webhook is disabled in demo mode' });

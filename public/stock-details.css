@@ -16,7 +16,12 @@ label { display:flex; flex-direction:column; gap:5px; color:#4b5f77; font-size:1
 label:first-child { flex:1; min-width:200px; }
 input,select { font:inherit; font-size:14px; border:1px solid #d7e2ee; border-radius:9px; padding:10px 12px; background:white; color:#172338; }
 input:focus-visible,select:focus-visible { outline:2px solid #0b62be; outline-offset:2px; }
-#count { margin-bottom:8px; }
+.table-actions { display:flex; flex-wrap:wrap; justify-content:space-between; align-items:center; gap:8px 12px; }
+#export-stock { font:inherit; font-size:13px; font-weight:600; min-height:44px; padding:8px 14px; border:1px solid #cedced; border-radius:9px; background:white; color:#0b509a; cursor:pointer; }
+#export-stock:hover:not(:disabled) { background:#eaf2fc; }
+#export-stock:focus-visible { outline:2px solid #0b62be; outline-offset:2px; }
+#export-stock:disabled { opacity:.65; cursor:wait; }
+#export-status:not(:empty) { margin-top:6px; }
 .table-wrap { overflow-x:auto; background:white; border:1px solid #d7e2ee; border-radius:14px; }
 table { border-collapse:collapse; width:100%; min-width:1000px; text-align:left; }
 caption { text-align:left; font-weight:600; padding:16px; }

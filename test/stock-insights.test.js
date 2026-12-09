@@ -84,15 +84,31 @@ test('public stock snapshots require stock permission and expire independently o
   const server = app.listen(0, '127.0.0.1'); await new Promise(resolve => server.once('listening', resolve));
   t.after(async () => { await worker.stop(); await new Promise(resolve => server.close(resolve)); });
   const url = `http://127.0.0.1:${server.address().port}/stock-details`;
-  const open = link => fetch(url, { method: 'POST', headers: link ? { Authorization: `Bearer ${new URL(link).hash.slice(1)}` } : {} });
+  const open = (link, suffix = '') => fetch(url + suffix, { method: 'POST', headers: link ? { Authorization: `Bearer ${new URL(link).hash.slice(1)}` } : {} });
+  const download = link => open(link, '/export.xlsx?companyId=202');
   const link = issue();
-  const shell = await fetch(url + '?companyId=202'); assert.doesNotMatch(await shell.text(), /SKU001|SKU999/);
+  const shell = await fetch(url + '?companyId=202'), html = await shell.text();
+  assert.doesNotMatch(html, /SKU001|SKU999/);
+  assert.match(html, /Export Excel/);
   const response = await open(link); assert.equal(response.status, 200); assert.equal(response.headers.get('cache-control'), 'no-store');
   const data = await response.json(); assert.equal(data.companyName, group.company_name); assert.equal(data.items.length, 3); assert.equal(data.items[1].coverage.days, 2);
-  assert.equal((await open()).status, 404); assert.equal((await open(issue(Date.now() - 86400001))).status, 404);
-  map(store, { stockEnabled: false }); map(store); assert.equal((await open(link)).status, 404);
-  const remapped = issue(); map(store, { companyId: 202 }); assert.equal((await open(remapped)).status, 404);
-  map(store); const current = issue(); store.discover(groupId, Date.now() + 10, true); assert.equal((await open(current)).status, 404);
+  assert.equal(data.items[2].status, 'สินค้าหมด');
+  const workbook = await download(link);
+  assert.equal(workbook.status, 200);
+  assert.match(workbook.headers.get('content-type'), /spreadsheetml/);
+  assert.match(workbook.headers.get('content-disposition'), /^attachment; filename="?shipx-stock-[\d_-]+\.xlsx"?$/);
+  assert.equal(workbook.headers.get('cache-control'), 'no-store');
+  assert.equal(Buffer.from(await workbook.arrayBuffer()).subarray(0, 4).toString('hex'), '504b0304');
+  const blocked = async link => {
+    assert.equal((await open(link)).status, 404);
+    assert.equal((await download(link)).status, 404);
+  };
+  await blocked();
+  await blocked(issue(Date.now() - 86400001));
+  map(store, { stockEnabled: false }); await blocked(link);
+  map(store); await blocked(link);
+  const remapped = issue(); map(store, { companyId: 202 }); await blocked(remapped);
+  map(store); const current = issue(); store.discover(groupId, Date.now() + 10, true); await blocked(current);
   store.cleanup(); assert.equal(store.db.prepare('SELECT COUNT(*) AS count FROM stock_reports').get().count, 0);
 });
 

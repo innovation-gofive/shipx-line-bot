@@ -174,7 +174,7 @@ function addOrderMonitorLinks(reply, links) {
 function stockOverviewReply(report, reorderOnly = false, companyName = '', _page = 0, url) {
   const rows = [
     ['SKU ทั้งหมด', fmt(report.totalSkus)], ['มีพร้อมขาย', fmt(report.readySkus)],
-    ['พร้อมขายหมด', fmt(report.outOfStockSkus), report.outOfStockSkus > 0],
+    ['สินค้าหมด', fmt(report.outOfStockSkus), report.outOfStockSkus > 0],
     ['ถึงจุด Reorder', fmt(report.reorderSkus), report.reorderSkus > 0],
   ];
   const sections = reorderOnly ? report.reorder.slice(0, 3).map(item => ({
@@ -204,7 +204,7 @@ function stockReply(stock) {
   if (Number.isFinite(stock.avgDay)) rows.push(['ใช้เฉลี่ยต่อวัน', `${fmt(stock.avgDay)} หน่วย`]);
   if (stock.qtyToOrder > 0) rows.push(['แนะนำเติม', `${fmt(stock.qtyToOrder)} หน่วย`, true]);
   return withVariables(card('📦 เช็กสต็อกให้แล้ว', 'พร้อมขายเท่าไหร่ พอขายได้อีกกี่วัน', [{ rows }],
-    stock.ready > 0 ? 'จำนวนวันเป็นค่าประมาณจากข้อมูลยอดใช้ของ ShipX' : 'สินค้าพร้อมขายหมดแล้ว ให้ทีมช่วยเช็กการเติมสินค้าได้เลย',
+    stock.ready > 0 ? 'จำนวนวันเป็นค่าประมาณจากข้อมูลยอดใช้ของ ShipX' : 'สินค้าหมดแล้ว ให้ทีมช่วยเช็กการเติมสินค้าได้เลย',
     `${stock.sku} · พร้อมขาย ${fmt(stock.ready)}`, { label: 'จำนวนพร้อมขาย', value: fmt(stock.ready), warning: stock.ready <= 0 }), { ready: fmt(stock.ready) });
 }
 

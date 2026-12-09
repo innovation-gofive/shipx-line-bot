@@ -23,6 +23,12 @@ function stockCoverage(item) {
   return { days, label: days === 0 ? 'น้อยกว่า 1 วัน' : `ประมาณ ${dayNumber.format(days)} วัน`, source: item.stockDays == null ? 'calculated' : 'shipx' };
 }
 
+function stockStatus(item) {
+  if (item.ready <= 0) return 'สินค้าหมด';
+  if (Number.isFinite(item.reorderPoint) && item.ready <= item.reorderPoint) return 'ควรเติมสินค้า';
+  return 'พร้อมขาย';
+}
+
 async function stockOverview(client, companyId, cancel) {
   if (!integer(companyId) || companyId <= 0) throw new Error('Company scope required');
   if (client.config.demo) {
@@ -79,4 +85,4 @@ function summarize(items) {
     outOfStockSkus: items.filter(i => i.ready <= 0).length, reorderSkus: reorder.length,
     missingThresholdSkus: items.filter(i => i.reorderPoint === null).length, items, reorder };
 }
-module.exports = { stockOverview, stockMetrics, stockCoverage };
+module.exports = { stockOverview, stockMetrics, stockCoverage, stockStatus };
