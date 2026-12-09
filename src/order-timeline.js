@@ -51,24 +51,30 @@ async function fetchOrderTimeline(client, orderId, signal) {
   return (await fetchOrderEvents(client, orderId, signal)).map(({ statusCode, timestamp }) => ({ status: orderStatus(statusCode).label, timestamp }));
 }
 
-async function fetchShippingTransition(client, orderId, day, cutoff, signal) {
-  const from = day + 'T00:00:00+07:00';
-  const events = await fetchOrderEvents(client, orderId, signal, { from, to: cutoff.toISOString() });
+async function fetchShippingTransitions(client, orderId, windows, signal) {
+  const ranges = windows.map(({ day, cutoff }) => {
+    const from = day + 'T00:00:00+07:00';
+    return { from, start: Date.parse(from), end: cutoff.getTime(), latest: null };
+  });
+  const first = ranges.reduce((a, b) => a.start <= b.start ? a : b);
+  const last = Math.max(...ranges.map(range => range.end));
+  const events = await fetchOrderEvents(client, orderId, signal, { from: first.from, to: new Date(last).toISOString() });
   const endpoint = ORDER_TIMELINE_ENDPOINT.replace('{orderId}', String(orderId));
-  const start = Date.parse(from), end = cutoff.getTime();
-  let latest = null;
   for (const event of events) {
     if (event.statusCode !== IN_TRANSIT_STATUS || event.eventType === 'ORDER_CREATED') continue;
     const timestamp = Date.parse(event.timestamp);
     if (!Number.isFinite(timestamp)) throw serviceError('ShipX', endpoint, 'shipping_transition_time_not_verified');
-    if (timestamp < start || timestamp > end) continue;
+    const matching = ranges.filter(range => range.start <= timestamp && timestamp <= range.end);
+    if (!matching.length) continue;
     // ShipX allows a null previous status on the first recorded event.
     if (!Number.isSafeInteger(event.previousStatusCode) && event.eventType !== 'STATUS_CHANGED') {
       throw serviceError('ShipX', endpoint, 'shipping_transition_not_verified');
     }
-    if (latest === null || timestamp > Date.parse(latest)) latest = event.timestamp;
+    for (const range of matching) {
+      if (range.latest === null || timestamp > Date.parse(range.latest)) range.latest = event.timestamp;
+    }
   }
-  return latest;
+  return ranges.map(range => range.latest);
 }
 
-module.exports = { fetchOrderTimeline, fetchOrderEvents, fetchShippingTransition, timelineTimestamp, ORDER_TIMELINE_ENDPOINT, TIMELINE_PAGE_SIZE, TIMELINE_MAX_PAGES };
+module.exports = { fetchOrderTimeline, fetchOrderEvents, fetchShippingTransitions, timelineTimestamp, ORDER_TIMELINE_ENDPOINT, TIMELINE_PAGE_SIZE, TIMELINE_MAX_PAGES };

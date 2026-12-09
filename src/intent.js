@@ -148,6 +148,7 @@ function createClassifier(config, fetcher = fetch) {
 
 async function interpret(text, classify, allowedTypes) {
   const fallback = parseCommand(text);
+  if (fallback?.type === 'daily_shipped') return fallback;
   if(typeof text==='string'&&stockWords.test(text)&&rankingWords.test(text))return {type:'help'};
   if (!classify || typeof text !== 'string' || text.length > 250) return fallback || { type: 'help' };
   text = text.trim().replace(/[?!！？。]+$/u, '').trim();

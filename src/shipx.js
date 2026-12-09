@@ -5,7 +5,7 @@ const { shipxAuth } = require('./shipx-auth');
 const { orderPage } = require('./order-page');
 const { stockOverview, stockMetrics } = require('./stock-report');
 const { ensureCompanyAccess, accessStatus, verifyMappedAccess } = require('./shipx-access');
-const { fetchOrderTimeline, fetchShippingTransition, ORDER_TIMELINE_ENDPOINT } = require('./order-timeline');
+const { fetchOrderTimeline, fetchShippingTransitions, ORDER_TIMELINE_ENDPOINT } = require('./order-timeline');
 const SEARCH_ENDPOINT = '/api/v2/Order/search';
 const COMPANY_ENDPOINT = '/api/v1/Company/GetListCompany';
 const VARIANT_ENDPOINT = '/api/v2/Product/variant';
@@ -474,19 +474,28 @@ class ShipXClient {
   }
 
   async shippingOrderTransition(companyId, order, day, cutoff, signal) {
-    if (!isCompanyId(companyId) || order.companyId !== companyId || !isCompanyId(order.orderId)) {
+    const [result] = await this.shippingOrderTransitions(companyId, order.orderId, [{ order, day, cutoff }], signal);
+    return result;
+  }
+
+  async shippingOrderTransitions(companyId, orderId, windows, signal) {
+    if (!isCompanyId(companyId) || !isCompanyId(orderId) ||
+      windows.some(({ order }) => order.companyId !== companyId || order.orderId !== orderId)) {
       throw serviceError('ShipX', SHIPPING_ENDPOINT, 'order_identity_not_verified');
     }
-    const shippedAt = await fetchShippingTransition(this, order.orderId, day, cutoff, signal);
-    if (!shippedAt) return null;
-    if (order.expressDelivery != null && typeof order.expressDelivery !== 'boolean') {
-      throw serviceError('ShipX', SHIPPING_ENDPOINT, 'shipping_order_express_not_verified');
-    }
-    const platform = order.platform;
-    const channel = order.orderType === 1 ? (order.expressDelivery ? 'b2bExpress' : 'b2b') :
-      order.orderType !== 0 ? 'unknownType' : order.expressDelivery ? 'express' : platform;
-    return { orderNo: order.orderNo, channel, ...(channel === 'express' ? { platform } : {}),
-      type: order.orderType === 1 ? 'B2B' : order.orderType === 0 ? 'B2C' : 'ยังไม่ระบุประเภท', shippedAt };
+    const transitions = await fetchShippingTransitions(this, orderId, windows, signal);
+    return windows.map(({ order }, index) => {
+      const shippedAt = transitions[index];
+      if (!shippedAt) return null;
+      if (order.expressDelivery != null && typeof order.expressDelivery !== 'boolean') {
+        throw serviceError('ShipX', SHIPPING_ENDPOINT, 'shipping_order_express_not_verified');
+      }
+      const platform = order.platform;
+      const channel = order.orderType === 1 ? (order.expressDelivery ? 'b2bExpress' : 'b2b') :
+        order.orderType !== 0 ? 'unknownType' : order.expressDelivery ? 'express' : platform;
+      return { orderNo: order.orderNo, channel, ...(channel === 'express' ? { platform } : {}),
+        type: order.orderType === 1 ? 'B2B' : order.orderType === 0 ? 'B2C' : 'ยังไม่ระบุประเภท', shippedAt };
+    });
   }
 
 }

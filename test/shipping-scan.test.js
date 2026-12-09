@@ -41,10 +41,13 @@ function setup(t, fetcher) {
 
 test('LINE answers immediately with plain waiting text before ShipX, without cards, links or an Admin case', async t => {
   const f = setup(t); f.queue.runFast = async job => job;
+  let classifierCalls = 0;
   const reply = await answerCommand({ store: f.store, shipx: f.shipx, shippingReports: f.queue, groupId, text: 'รายงานการจัดส่งวันนี้',
     actor: 'USER', question: '@Shiny รายงานการจัดส่งวันนี้', escalate: true, requestId: 'instant-report', quickReplyEnabled: true,
+    classify: () => { classifierCalls++; return 'daily_shipped'; },
     present: () => assert.fail('Waiting messages need no AI presentation') });
-  assert.equal(f.calls.length, 0); assert.match(reply.text, /กำลังรวบรวม/); assert.doesNotMatch(reply.text, /Total: 0/);
+  assert.equal(f.calls.length, 0); assert.equal(classifierCalls, 0);
+  assert.match(reply.text, /กำลังรวบรวม/); assert.doesNotMatch(reply.text, /Total: 0/);
   assert.equal(f.store.support.list().total, 0);
   assert.deepEqual(reply.message, { type: 'text', text: 'รอสักครู่ กำลังรวบรวมรายการจัดส่งจ้าาา' });
   assert.equal(f.store.db.prepare('SELECT COUNT(*) n FROM shipping_reports').get().n, 0);
@@ -106,6 +109,40 @@ test('in-flight questions share one scan while preview reports never notify LINE
   assert.equal(f.queue.get(first.id).notify, 0);
   const again = f.queue.request(group, cutoff, 'reply', true); assert.equal(again.notify, 0);
   await f.tick(); assert.equal(f.sent.length, 0);
+});
+
+test('queued reports share ShipX reads and keep separate days, cutoffs and totals', async t => {
+  const f = setup(t, async url => {
+    if (url.pathname === SHIPPING_ENDPOINT) return catalog([row(1), row(2), row(3)]);
+    assert.match(url.pathname, /\/status-history$/);
+    assert.equal(url.searchParams.get('startDate'), '2026-12-02T00:00:00+07:00');
+    assert.equal(url.searchParams.get('endDate'), cutoff.toISOString());
+    const id = Number(url.pathname.split('/').at(-2));
+    const histories = {
+      1: [event(1, { timestamp: '2026-12-02T20:00:00+07:00' })],
+      2: [event(1, { timestamp: '2026-12-03T16:00:00+07:00', previousStatusCode: 2003 })],
+      3: [event(1, { timestamp: '2026-12-03T17:30:00+07:00' })],
+    };
+    return timeline(id, histories[id]);
+  });
+  const current = f.store.group(groupId);
+  f.store.mapGroup(groupId, { companyId: 101, active: true, reportEnabled: true, orderEnabled: true,
+    shippingSummaryEnabled: true, revision: current.revision, name: current.name }, 'admin');
+  const group = f.store.group(groupId);
+  const yesterday = f.queue.request(group, new Date('2026-12-02T23:59:59.999+07:00'));
+  const scheduled = f.queue.request(group, new Date('2026-12-03T17:00:00+07:00'), 'notification');
+  const today = f.queue.request(group, cutoff);
+  await f.drain(today.id);
+  const orderNos = job => {
+    const view = f.queue.view(f.queue.get(job.id));
+    assert.equal(view.ready, true);
+    return view.report.orders.map(order => order.orderNo);
+  };
+  assert.deepEqual(orderNos(yesterday), ['ORDER-1']);
+  assert.deepEqual(orderNos(scheduled), ['ORDER-2']);
+  assert.deepEqual(orderNos(today), ['ORDER-2', 'ORDER-3']);
+  assert.equal(f.calls.filter(path => path === SHIPPING_ENDPOINT).length, 1);
+  assert.equal(f.calls.filter(path => path.endsWith('/status-history')).length, 3);
 });
 
 test('HTTP progress links return 202 and later the full report, and revoke on remapping', async t => {
