@@ -132,6 +132,23 @@ test('a slow scheduled scan completes beyond the 15-minute trigger window withou
   await scheduler.tick(); assert.equal(f.sent.length, 1);
 });
 
+test('the worker cancels an old scheduled scan on a warehouse holiday but processes a requested report', async t => {
+  const f = setup(t), original = f.store.group(groupId);
+  f.now = new Date('2026-12-05T18:00:00+07:00');
+  f.store.mapGroup(groupId, { companyId: 101, active: true, orderEnabled: true, reportEnabled: true, shippingSummaryEnabled: true,
+    name: original.name, revision: original.revision }, 'admin');
+  const group = f.store.group(groupId);
+  const scheduled = f.queue.request(group, f.now, 'notification');
+  await f.tick();
+  assert.equal(f.queue.get(scheduled.id).state, 'cancelled');
+  assert.deepEqual(f.calls, []);
+
+  const requested = f.queue.request(group, f.now, 'reply', true);
+  assert.equal((await f.drain(requested.id)).state, 'ready');
+  assert.equal(f.sent.length, 1);
+  assert.match(f.sent[0][1].altText, /29 ออเดอร์/);
+});
+
 test('unverifiable results fail visibly without claiming a partial report is complete', async t => {
   const f = setup(t, async url => {
     if(url.pathname === SHIPPING_HISTORY_ENDPOINT) return history([1,2]);

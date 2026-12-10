@@ -121,7 +121,7 @@ test('stock snapshots are discarded if permission changes during the upstream re
 
 test('scheduled stock alerts retain the exact full snapshot and retry link without requiring report rights', async t => {
   const store = setup(t); map(store, { stockAlertsEnabled: true, stockAlertsTime: '09:00' });
-  let now = new Date(), calls = 0;
+  let now = new Date('2026-12-09T09:00:00+07:00'), calls = 0;
   const reorder = Array.from({ length: 9 }, (_, index) => ({ sku: 'ALERT-SKU-' + index, ready: index, reorderPoint: 20, avgDay: 5, qtyToOrder: 50 }));
   const report = { totalSkus: 9, reorderSkus: 9, reorder, items: reorder, missingThresholdSkus: 0 };
   const hour = new Intl.DateTimeFormat('en-GB', { timeZone: 'Asia/Bangkok', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(now);

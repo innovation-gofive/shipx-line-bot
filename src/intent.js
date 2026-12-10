@@ -89,6 +89,7 @@ function parseCommand(text) {
   if (exact) return route(stockWords.test(exact[1]) ? 'stock' : 'order', clean, [exact[2]]);
   const { refs } = parts(clean);
   if (timelineWords.test(clean) && !stockWords.test(clean)) return route('order_timeline', clean, refs);
+  if (!refs.length && /คืบหน้า\s*(?:การ\s*)?จัดส่ง/u.test(clean)) return route(issueWords.test(clean) ? 'shipping_issues' : 'shipping', clean, refs);
   if ((stockWords.test(clean) || /reorder/i.test(clean)) && lowStockWords.test(clean) && !refs.length) return { type: 'stock_reorder' };
   if (stockWords.test(clean) && !refs.length) return { type: 'stock_overview' };
   if (/^(?:ขอ(?:ดู)?|ช่วย(?:ดู)?|ดู)?\s*(?:มอนิเตอร์|monitor)(?:\s*(?:ออเดอร์|คำสั่งซื้อ|orders?))?(?:\s*(?:ของ|วันนี้|เมื่อวาน(?:ซืน)?|ย้อนหลัง|ล่าสุด|today|yesterday|last|[23]|วัน|days?|ให้หน่อย|หน่อย|ครับ|ค่ะ|ได้ไหม|บ้าง))*$/i.test(clean)) return route('overview', clean, refs);

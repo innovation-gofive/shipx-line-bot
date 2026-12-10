@@ -52,7 +52,7 @@ test('header stamping is idempotent and never invents a customer name when compa
 });
 
 test('all scheduled customer cards include the correct company, including shipping follow-up and stock alerts', async t => {
-  const store = setup(t), group = store.group(groupId), now = new Date();
+  const store = setup(t), group = store.group(groupId), now = new Date('2026-12-09T16:00:00+07:00');
   const time = new Intl.DateTimeFormat('en-GB', { timeZone: 'Asia/Bangkok', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(now);
   store.mapGroup(groupId, { companyId: 101, active: true, orderEnabled: true, stockEnabled: true, reportEnabled: true,
     alertsEnabled: true, alertsTime: time, shippingSummaryEnabled: true, shippingSummaryTime: time, stockAlertsEnabled: true, stockAlertsTime: time,

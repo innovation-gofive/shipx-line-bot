@@ -29,13 +29,38 @@ test('shipping progress scans all pages using shipping dates, never order creati
     assert.equal(body.shippingEndDate,'2026-11-05T23:59:59.999+07:00');
     assert(!Object.hasOwn(body,'startDate')); assert(!Object.hasOwn(body,'endDate'));
     assert.equal(body.pageNumber,++calls);
-    return calls===1 ? page([row(1,2003),row(2,2004),row(3,2005),row(4,4001),row(5,4002)],true) :
+    return calls===1 ? page([
+      { ...row(1,2003), orderDate: '2026-11-04T10:00:00+07:00' },
+      { ...row(2,2004), shippingDate: '2026-11-04T20:00:00Z' },
+      row(3,2005),row(4,4001),row(5,4002),
+    ],true) :
       page([row(6,1001),row(7,2002),row(8,3004),row(9,3001),row(10,5001),row(11,9999)]);
   });
   const result=await client.shippingProgress(101,now);
   assert.deepEqual([result.scheduled,result.due,result.packed,result.toPack,result.readyToShip,result.shipped,result.cancelled,result.returns,result.unknown,result.packedPercent],[11,9,5,3,2,3,1,1,1,55.6]);
   assert(!JSON.stringify(result).includes('SECRET'));
   assert.equal(calls,2);
+});
+
+test('packing progress shows complete only after every order due has been packed', async () => {
+  const client = new ShipXClient(config);
+  const packedOrders = Array.from({ length: 11 }, (_, i) => row(i + 1, i === 0 ? 2004 : 2005));
+  client.ordersDueForShipping = async () => packedOrders;
+  const complete = shippingReply(await client.shippingProgress(101, now));
+  assert.match(complete.text, /แพ็คครบ 11 จาก 11 ออเดอร์: 100%/);
+  assert.match(complete.text, /ยังแพ็คไม่เสร็จ: 0/);
+  assert.match(complete.text, /แพ็คแล้ว \/ รอส่ง: 1/);
+  assert.match(complete.text, /ส่งออกจากคลังแล้ว: 10/);
+
+  client.ordersDueForShipping = async () => Array.from({ length: 2000 }, (_, i) => row(i + 1, i === 0 ? 2002 : 2005));
+  const incomplete = shippingReply(await client.shippingProgress(101, now));
+  assert.match(incomplete.text, /แพ็คแล้ว 1,999 จาก 2,000 ออเดอร์: 99\.9%/);
+  assert.match(incomplete.text, /ยังแพ็คไม่เสร็จ: 1/);
+
+  client.ordersDueForShipping = async () => [row(1, 3001), row(2, 5002)];
+  const empty = shippingReply(await client.shippingProgress(101, now));
+  assert.match(empty.text, /ไม่มีออเดอร์ต้องแพ็ค/);
+  assert.doesNotMatch(empty.text, /100%/);
 });
 
 test('shipping totals fail closed on wrong/missing owner, wrong date, malformed/duplicate rows or incomplete pagination', async () => {
@@ -68,9 +93,8 @@ test('shipping function selection dispatches to the scoped API and calculates pa
   });
   assert.deepEqual(calls,['ai','shipx']);
   assert.match(reply.text,/ออเดอร์ตามกำหนดส่งทั้งหมด: 10/);
-  assert.match(reply.text,/เหลือหลังหักยกเลิก: 9/);
-  assert.match(reply.text,/แพ็คเสร็จแล้ว: 4/);
-  assert.match(reply.text,/50%/);
+  assert.match(reply.text,/แพ็คแล้ว 4 จาก 8 ออเดอร์: 50%/);
+  assert.match(reply.text,/ยังแพ็คไม่เสร็จ: 3/);
   assert.equal(reply.message.type,'flex');
   assert.equal(store.audits()[0].action,'report.shipping');
 });
@@ -88,6 +112,9 @@ test('tool calls reject injected scope, unsupported functions and arguments', as
     assert.equal(await classify(['ออเดอร์','[REF_1]'],['order']),null);
   }
   assert.deepEqual(parseCommand('วันนี้ต้องส่งกี่ออเดอร์ แพ็คไปเท่าไหร่'),{type:'shipping',days:1});
+  assert.deepEqual(parseCommand('ความคืบหน้าการจัดส่ง'),{type:'shipping',days:1});
+  assert.deepEqual(parseCommand('ขอรายงานความคืบหน้าการจัดส่งวันนี้'),{type:'shipping',days:1});
+  assert.deepEqual(parseCommand('รายงานจัดส่งวันนี้'),{type:'daily_shipped',days:1});
   assert.deepEqual(parseCommand('ออเดอร์ที่กำหนดส่งวันนี้แต่ยังแพ็คไม่เสร็จ'),{type:'shipping_issues',days:1});
   assert.deepEqual(await interpret('ออเดอร์กำหนดส่งเมื่อวาน',null),{type:'shipping',days:1,offset:1});
 });

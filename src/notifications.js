@@ -6,7 +6,7 @@ const { addChoices } = require('./menus');
 const { reportDates, SHIPPING_ENDPOINT, SHIPPING_HISTORY_ENDPOINT } = require('./shipx');
 const { createPresenter } = require('./ai-response');
 const { failureReason } = require('./service-error');
-const { NOTIFICATION_TIME_ZONE } = require('./notification-time');
+const { NOTIFICATION_TIME_ZONE, isWarehouseWorkday } = require('./notification-time');
 const { tokenSettings } = require('./shipx-token');
 const time = new Intl.DateTimeFormat('en-GB', { timeZone: NOTIFICATION_TIME_ZONE, hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
 const pendingAlert = { table: 'notifications', action: 'notification.shipping', flag: 'alerts_enabled', time: 'alerts_time' };
@@ -24,6 +24,7 @@ function notificationRun(now, scheduledTime, canCrossMidnight) {
   const wrapped = elapsed < 0 && canCrossMidnight ? elapsed + 1440 : elapsed;
   if (wrapped < 0 || wrapped >= 15) return null;
   const [day] = reportDates(1, now, elapsed < 0 ? 1 : 0);
+  if (!isWarehouseWorkday(day)) return null;
   return { day, cutoff: new Date(`${day}T${scheduledTime}:00+07:00`) };
 }
 
@@ -127,8 +128,10 @@ function createNotifications({ config, store, shipx, line, shippingReports = nul
       for (let index = payload.next || 0; index < batches.length; index++) {
         if (stopping) return;
         if (!matches()) { finish('cancelled'); return; }
-        const backgroundWindow = isSummary && shippingReports && clock().getTime() >= cutoff.getTime() && clock().getTime() - cutoff.getTime() < 86400000;
-        if (!backgroundWindow && notificationRun(clock(), scheduledTime, isSummary)?.day !== day) { finish('expired'); audit('expired'); return; }
+        const sendAt = clock();
+        if (!isWarehouseWorkday(reportDates(1, sendAt)[0])) { finish('cancelled'); return; }
+        const backgroundWindow = isSummary && shippingReports && sendAt.getTime() >= cutoff.getTime() && sendAt.getTime() - cutoff.getTime() < 86400000;
+        if (!backgroundWindow && notificationRun(sendAt, scheduledTime, isSummary)?.day !== day) { finish('expired'); audit('expired'); return; }
         const batch = batches[index];
         await line.push(group.id, batch.messages, batch.key);
         if (index + 1 < batches.length) savePayload({ batches, next: index + 1 });
@@ -167,9 +170,15 @@ function createNotifications({ config, store, shipx, line, shippingReports = nul
           const group = store.group(id);
           if (!permitted(group, kind)) continue;
           const now = clock();
-          const queued = kind === dailySummary && shippingReports ? store.db.prepare(`SELECT day FROM shipping_summary_notifications
-            WHERE group_id=? AND company_id=? AND state='pending' AND day>=? ORDER BY day LIMIT 1`)
-            .get(id, group.company_id, reportDates(1, new Date(now.getTime() - 86400000))[0]) : null;
+          const [today] = reportDates(1, now);
+          if (!isWarehouseWorkday(today)) return;
+          let queued;
+          if (kind === dailySummary && shippingReports) {
+            const [yesterday] = reportDates(1, now, 1);
+            queued = store.db.prepare(`SELECT day FROM shipping_summary_notifications
+              WHERE group_id=? AND company_id=? AND state='pending' AND day IN (?,?) ORDER BY day LIMIT 1`)
+              .get(id, group.company_id, today, isWarehouseWorkday(yesterday) ? yesterday : null);
+          }
           const scheduled = notificationRun(now, group[kind.time], kind === dailySummary) ||
             (queued ? { day: queued.day, cutoff: new Date(`${queued.day}T${group[kind.time]}:00+07:00`) } : null);
           if (scheduled) await run(group, kind, now, scheduled);

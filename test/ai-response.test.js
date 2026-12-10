@@ -123,10 +123,10 @@ test('unknown-status warning survives presentation and calculations stay exact',
   const result=applyPresentation(reply,'shipping',draft(reply,'shipping'));
   assert.match(result.text,/ต้องตรวจสถานะเพิ่มเติม/);
   assert.match(result.text,/ยังตรวจสถานะไม่ได้: 1/);
-  assert.match(result.text,/แพ็คเสร็จแล้ว: 4/);
+  assert.match(result.text,/แพ็คแล้ว 4 จาก 8 ออเดอร์: 50%/);
   assert.match(result.text,/ออเดอร์ตามกำหนดส่งทั้งหมด: 10/);
-  assert.match(result.text,/เหลือหลังหักยกเลิก: 9/);
-  assert.match(result.text,/50%/);
+  assert.match(result.text,/ยังแพ็คไม่เสร็จ: 3/);
+  assert.equal(result.message.contents.body.contents[2].contents[0].contents[0].text, 'ยังแพ็คไม่เสร็จ');
 });
 
 test('worker runs AI command -> scoped API -> AI presentation -> LINE, and leaves no private AI payload', async t => {

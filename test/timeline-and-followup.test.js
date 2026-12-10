@@ -228,7 +228,7 @@ test('packing links are omitted when no unpacked orders exist or the detailed li
 
 test('scheduled issue alerts persist one full snapshot and the same link across retries', async t => {
   const { store, map } = setup(t), report = await issuesReport();
-  let now = new Date(), calls = 0; const sent = [];
+  let now = new Date('2026-12-09T16:00:00+07:00'), calls = 0; const sent = [];
   const time = new Intl.DateTimeFormat('en-GB', { timeZone: 'Asia/Bangkok', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(now);
   map({ alertsEnabled: true, alertsTime: time, shippingSummaryEnabled: false });
   const scheduler = createNotifications({ config, store, clock: () => now, shipx: { shippingProgress: async () => { calls++; return report; } },

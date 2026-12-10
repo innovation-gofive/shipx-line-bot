@@ -2,6 +2,7 @@ const { randomUUID } = require('node:crypto');
 const { serviceError, failureReason } = require('./service-error');
 const { reportDates, SHIPPING_HISTORY_ENDPOINT } = require('./shipx');
 const { dailyShippedReply, pendingShippingReply, handoffReply, addCompanyHeader } = require('./replies');
+const { isWarehouseWorkday } = require('./notification-time');
 const time = new Intl.DateTimeFormat('en-GB', { timeZone: 'Asia/Bangkok', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
 const transient = error => ['timeout', 'connection_error'].includes(error.reason) || ['TimeoutError', 'AbortError'].includes(error.name) || error.statusCode === 429 || error.statusCode >= 500;
 
@@ -164,7 +165,9 @@ class ShippingScanQueue {
     try {
       const job = this.store.db.prepare("SELECT * FROM shipping_scans WHERE mode='platform_history_in_transit' AND state IN ('listing','details') AND next_attempt<=? ORDER BY next_attempt,id LIMIT 1").get(this.clock().getTime());
       if (job) {
-        if (!this.allowed(job)) this.store.db.prepare("UPDATE shipping_scans SET state='cancelled' WHERE id=?").run(job.id);
+        if (!this.allowed(job) || (job.source === 'notification' && !isWarehouseWorkday(job.day))) {
+          this.store.db.prepare("UPDATE shipping_scans SET state='cancelled' WHERE id=?").run(job.id);
+        }
         else try { await this.step(job); } catch (error) { this.recordError(this.get(job.id), error); }
       }
       if (!this.stopping) await this.flush();

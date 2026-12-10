@@ -252,21 +252,18 @@ function salesReply(report) {
 }
 
 function shippingReply(report, issuesOnly = false, notificationTime = null) {
-  const rows = [
-    ['ออเดอร์ตามกำหนดส่งทั้งหมด', fmt(report.scheduled)],
-    ['ยกเลิก', fmt(report.cancelled)],
-    ['เหลือหลังหักยกเลิก', fmt(report.scheduled - report.cancelled)],
-    ['อยู่ระหว่างคืน / คืนแล้ว', fmt(report.returns)],
-    ['แพ็คเสร็จแล้ว', fmt(report.packed)],
-    ['แพ็คแล้ว / รอส่ง', fmt(report.readyToShip)],
-    ['ส่งออกจากคลังแล้ว', fmt(report.shipped)],
-    ['ยังแพ็คไม่เสร็จ', fmt(report.toPack), report.toPack > 0],
-    ...(report.unknown ? [['ยังตรวจสถานะไม่ได้', fmt(report.unknown), true]] : []),
-  ];
   const sections = issuesOnly ? [{ rows: [
     ['ยังแพ็คไม่เสร็จ', fmt(report.toPack), true],
     ...(report.unknown ? [['ต้องตรวจสถานะเพิ่ม', fmt(report.unknown), true]] : []),
-  ] }] : [{ heading: 'ความคืบหน้าออเดอร์ของวันที่เลือก', rows }];
+  ] }] : [{ rows: [
+    ['ยังแพ็คไม่เสร็จ', fmt(report.toPack), report.toPack > 0],
+    ...(report.unknown ? [['ยังตรวจสถานะไม่ได้', fmt(report.unknown), true]] : []),
+    ['แพ็คแล้ว / รอส่ง', fmt(report.readyToShip)],
+    ['ส่งออกจากคลังแล้ว', fmt(report.shipped)],
+    ['ออเดอร์ตามกำหนดส่งทั้งหมด', fmt(report.scheduled)],
+    ...(report.cancelled ? [['ยกเลิก', fmt(report.cancelled)]] : []),
+    ...(report.returns ? [['อยู่ระหว่างคืน / คืนแล้ว', fmt(report.returns)]] : []),
+  ] }];
   if (issuesOnly && report.problems.length) {
     sections.push({
       heading: `⚠️ ต้องติดตามก่อนส่ง ${fmt(report.toPack)} ออเดอร์`,
@@ -277,14 +274,20 @@ function shippingReply(report, issuesOnly = false, notificationTime = null) {
   }
   const subtitle = `กำหนดส่ง ${dateLabel(report.date)} · ${notificationTime ? `แจ้งเตือนรอบ ${notificationTime} น.` : 'เวลาไทย'}`;
   const note = issuesOnly ? 'กรุณาตรวจสอบออเดอร์ที่ยังแพ็คไม่เสร็จก่อนส่งค่ะ' :
-    'เปอร์เซ็นต์แพ็คคำนวณจากออเดอร์ตามกำหนดส่งหลังหักยอดยกเลิกและยอดคืนสินค้า';
-  return withVariables(card(issuesOnly ? '⚠️ ออเดอร์ที่ต้องติดตาม' : '🚚 ความคืบหน้าการจัดส่ง', subtitle, sections, note,
+    'ยอดที่ต้องแพ็คนับตามกำหนดส่งใน ShipX หลังหักออเดอร์ยกเลิกและคืนสินค้า';
+  const packingMetric = report.due ? {
+    label: `แพ็ค${report.packed === report.due ? 'ครบ' : 'แล้ว'} ${fmt(report.packed)} จาก ${fmt(report.due)} ออเดอร์`,
+    value: `${fmt(report.packedPercent)}%`,
+    warning: report.packed < report.due,
+  } : { label: 'ตามกำหนดส่งที่เลือก', value: 'ไม่มีออเดอร์ต้องแพ็ค' };
+  const reply = withVariables(card(issuesOnly ? '⚠️ ออเดอร์ที่ต้องติดตาม' : '🚚 ความคืบหน้าแพ็คตามกำหนดส่ง', subtitle, sections, note,
     `ต้องส่ง ${fmt(report.due)} · แพ็คแล้ว ${fmt(report.packed)} · ยังไม่เสร็จ ${fmt(report.toPack)}`,
-    issuesOnly ? { label: 'ออเดอร์ที่ควรติดตามก่อนส่ง', value: `${fmt(report.toPack + report.unknown)} ออเดอร์`, warning: report.toPack + report.unknown > 0 } :
-      { label: 'แพ็คเสร็จ / ออเดอร์ที่ต้องส่ง', value: report.packedPercent === null ? 'ไม่มีออเดอร์ต้องส่ง' : `${fmt(report.packedPercent)}%` }), {
-    scheduled: fmt(report.scheduled), cancelled: fmt(report.cancelled), afterCancellation: fmt(report.scheduled - report.cancelled),
+    issuesOnly ? { label: 'ออเดอร์ที่ควรติดตามก่อนส่ง', value: `${fmt(report.toPack + report.unknown)} ออเดอร์`, warning: report.toPack + report.unknown > 0 } : packingMetric), {
+    scheduled: fmt(report.scheduled), due: fmt(report.due),
     packed: fmt(report.packed), toPack: fmt(report.toPack), unknown: fmt(report.unknown),
   });
+  if (!issuesOnly) reply.view.fixedOrder = true;
+  return reply;
 }
 
 function pendingShippingReply() {

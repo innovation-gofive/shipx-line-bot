@@ -125,6 +125,51 @@ function setup(t) {
   return { store, map };
 }
 
+test('warehouse alerts skip Sundays and announced holidays and send on a working Saturday', async t => {
+  const { store, map } = setup(t);
+  map(groupId, {
+    alertsEnabled: true, alertsTime: '18:00', shippingSummaryEnabled: true, shippingSummaryTime: '18:00',
+    stockEnabled: true, stockAlertsEnabled: true, stockAlertsTime: '18:00',
+  });
+  const demo = new ShipXClient({ demo: true }), calls = [], sent = [];
+  let now;
+  const scheduler = createNotifications({ config, store, clock: () => now, present: null, shipx: {
+    shippingProgress: (...args) => { calls.push('packing'); return demo.shippingProgress(...args); },
+    dailyShippedOrders: (...args) => { calls.push('shipped'); return demo.dailyShippedOrders(...args); },
+    shippingFollowUp: (...args) => { calls.push('follow-up'); return demo.shippingFollowUp(...args); },
+    stockOverview: (...args) => { calls.push('reorder'); return demo.stockOverview(...args); },
+  }, line: { push: async (...args) => sent.push(args) } });
+
+  for (const holiday of ['2026-12-05', '2026-12-06', '2026-12-31']) {
+    now = new Date(holiday + 'T11:00:00Z');
+    await scheduler.tick();
+  }
+  assert.deepEqual(calls, []);
+  assert.deepEqual(sent, []);
+
+  now = new Date('2026-12-12T18:00:00+07:00');
+  await scheduler.tick();
+  assert.deepEqual(calls.sort(), ['follow-up', 'packing', 'reorder', 'shipped']);
+  assert.equal(sent.length, 3);
+});
+
+test('a working Saturday summary that finishes after midnight cannot push on Sunday in Bangkok', async t => {
+  const { store, map } = setup(t);
+  map(groupId, { shippingSummaryEnabled: true, shippingSummaryTime: '23:59' });
+  const saturday = new Date('2026-12-12T16:59:00Z');
+  let now = saturday;
+  const demo = new ShipXClient({ demo: true });
+  const scheduler = createNotifications({ config: { ...config, shippingDateIsDueDate: false }, store, clock: () => now, shipx: {
+    dailyShippedOrders: async (...args) => {
+      now = new Date('2026-12-12T17:00:00Z');
+      return demo.dailyShippedOrders(...args);
+    },
+  }, line: { push: async () => assert.fail('sent automatic report on a Sunday') } });
+  await scheduler.tick();
+  assert.equal(store.db.prepare('SELECT state FROM shipping_summary_notifications').get().state, 'cancelled');
+  await scheduler.tick();
+});
+
 test('separate group schedules and notification kinds dedupe independently across restarts', async t => {
   const { store, map } = setup(t);
   assert.equal(store.group(groupId).shipping_summary_enabled, 0);
@@ -233,7 +278,7 @@ test('LINE retry uses the same link and the linked page contains the full group 
   const orders = Array.from({ length: 170 }, (_, index) => ({
     orderNo: `ORDER-${String(index).padStart(4, '0')}-${'X'.repeat(125)}`, stage: 'notReady', status: 'กำลังแพ็คสินค้า',
   }));
-  let now = new Date(), lookups = 0;
+  let now = new Date(cutoff), lookups = 0;
   const bangkokTime = new Intl.DateTimeFormat('en-GB', { timeZone: 'Asia/Bangkok', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(now);
   map(groupId, { shippingSummaryEnabled: true, shippingSummaryTime: bangkokTime });
   const calls = [];
@@ -255,7 +300,7 @@ test('LINE retry uses the same link and the linked page contains the full group 
   assert.doesNotMatch(JSON.stringify(calls[0]), /ORDER-0000/);
   const token = new URL(calls[0].messages[1].contents.body.contents.at(-1).action.uri).hash.slice(1);
   assert.equal(store.db.prepare('SELECT COUNT(*) AS count FROM shipping_reports').get().count, 2);
-  assert.deepEqual(store.shippingReport(token).orders.b2b, orders);
+  assert.deepEqual(store.shippingReport(token, now.getTime()).orders.b2b, orders);
   assert.equal(store.db.prepare('SELECT state FROM shipping_summary_notifications').get().state, 'sent');
 });
 

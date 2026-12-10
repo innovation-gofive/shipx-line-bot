@@ -579,7 +579,9 @@ function shippingSummary(date, orders) {
         stage: UNPACKED_STATUSES.includes(order.status) ? 'notReady' : 'unknown', status: orderStatus(order.status).label });
     }
   }
-  summary.packedPercent = summary.due ? Math.round(summary.packed * 1000 / summary.due) / 10 : null;
+  if (!summary.due) summary.packedPercent = null;
+  else if (summary.packed === summary.due) summary.packedPercent = 100;
+  else summary.packedPercent = Math.min(99.9, Math.round(summary.packed * 1000 / summary.due) / 10);
   return summary;
 }
 module.exports = { ShipXClient, SEARCH_ENDPOINT, COMPANY_ENDPOINT, VARIANT_ENDPOINT, STOCK_ENDPOINT, DAILY_ENDPOINT, SALES_ENDPOINT, SHIPPING_ENDPOINT, SHIPPING_HISTORY_ENDPOINT, ORDER_TIMELINE_ENDPOINT, isCompanyId, exactMatch, reportDates };
