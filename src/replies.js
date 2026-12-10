@@ -210,7 +210,7 @@ function stockReply(stock) {
 
 function overviewReply(days, offset = 0) {
   const entries = days.map((day, index) => ({ day, offset: offset + index })).filter(({ day, offset: dayOffset }) =>
-    days.length === 1 || dayOffset === 0 || day.unpacked || (day.problems ?? day.attention) || day.unknown);
+    days.length === 1 || dayOffset <= 1 || day.unpacked || (day.problems ?? day.attention) || day.unknown);
   days = entries.map(entry => entry.day);
   const hasPending = days.some(d => d.unpacked || d.awaitingShipment || d.attention);
   const hasUnknown = days.some(d => d.unknown);
@@ -232,7 +232,7 @@ function overviewReply(days, offset = 0) {
     ],
   }));
   const reply = withVariables(card('📋 มอนิเตอร์ออเดอร์', subtitle, sections,
-    'แต่ละรอบนับตั้งแต่ 14:00 น. ของวันก่อนหน้า ถึงก่อน 14:00 น. ของวันที่แสดง (เวลาไทย) · แพ็คแล้วรวมที่ส่งออกแล้ว', status,
+    'นับเวลาสั่งตั้งแต่ 14:01 น. ของวันก่อนหน้า ถึง 14:00 น. ของวันที่แสดง (รวมทั้งนาที 14:00 ตามเวลาไทย)', status,
     days.length === 1 ? { label: 'ออเดอร์ในรอบจัดส่ง', value: `${fmt(days[0].total)} ออเดอร์` } : undefined), {
     cutoff: '14:00', total: fmt(days.reduce((sum, day) => sum + day.total, 0)),
     unpacked: fmt(days.reduce((sum, day) => sum + day.unpacked, 0)),
@@ -273,8 +273,10 @@ function shippingReply(report, issuesOnly = false, notificationTime = null) {
     });
   }
   const subtitle = `กำหนดส่ง ${dateLabel(report.date)} · ${notificationTime ? `แจ้งเตือนรอบ ${notificationTime} น.` : 'เวลาไทย'}`;
-  const note = issuesOnly ? 'กรุณาตรวจสอบออเดอร์ที่ยังแพ็คไม่เสร็จก่อนส่งค่ะ' :
-    'ยอดที่ต้องแพ็คนับตามกำหนดส่งใน ShipX หลังหักออเดอร์ยกเลิกและคืนสินค้า';
+  const note = issuesOnly ? 'กรุณาตรวจสอบออเดอร์ที่ยังแพ็คไม่เสร็จก่อนส่งค่ะ' : [
+    ...(report.orderDateFrom ? [`ช่วงวันที่สั่ง ${dateLabel(report.orderDateFrom)}–${dateLabel(report.date)}`] : []),
+    'ยอดที่ต้องแพ็คหักออเดอร์ยกเลิกและคืนสินค้าแล้ว',
+  ].join(' · ');
   const packingMetric = report.due ? {
     label: `แพ็ค${report.packed === report.due ? 'ครบ' : 'แล้ว'} ${fmt(report.packed)} จาก ${fmt(report.due)} ออเดอร์`,
     value: `${fmt(report.packedPercent)}%`,

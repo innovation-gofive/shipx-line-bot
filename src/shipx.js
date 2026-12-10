@@ -76,9 +76,11 @@ function reportDates(days, now = new Date(), offset = 0) {
   const today = Date.parse(bangkokDay.format(now) + 'T00:00:00Z');
   return Array.from({ length: days }, (_, i) => new Date(today - (offset + i) * 86400000).toISOString().slice(0, 10));
 }
+function dayBefore(date, days = 1) {
+  return new Date(Date.parse(date + 'T00:00:00Z') - days * 86400000).toISOString().slice(0, 10);
+}
 function orderCutoffRange(date) {
-  const previous = new Date(Date.parse(date + 'T00:00:00Z') - 86400000).toISOString().slice(0, 10);
-  return { from: previous + 'T14:00:00+07:00', to: date + 'T13:59:59.999+07:00' };
+  return { from: dayBefore(date) + 'T14:01:00+07:00', to: date + 'T14:00:59.999+07:00' };
 }
 function echoedDay(value) {
   if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}(?:T|$)/.test(value)) return null;
@@ -319,7 +321,7 @@ class ShipXClient {
     return Promise.all(dates.map(async date => {
       try {
         // Use the order list without status filters, so cancellation stays in the gross total.
-        const orders = await this.listOrdersForDate(companyId, date, 'orderDate', undefined, '14:00');
+        const orders = await this.listOrdersForDate(companyId, date, 'orderDate', undefined, { dispatchRound: true });
         return orderRoundSummary(date, orders);
       } catch (listError) {
         try {
@@ -350,7 +352,7 @@ class ShipXClient {
     if (!count(data.totalOrders) || !count(data.totalItems) || !Number.isFinite(data.totalRevenue)) throw new Error('Invalid sales report');
     return { from, to, totalOrders: data.totalOrders, totalItems: data.totalItems, totalRevenue: data.totalRevenue };
   }
-  async ordersDueForShipping(companyId, date, cancel) {
+  async ordersDueForShipping(companyId, date, cancel, orderDateFrom) {
     if (!isCompanyId(companyId)) throw new Error('Company scope required');
     if (!this.config.demo && !this.config.shippingDateIsDueDate) {
       throw Object.assign(new Error('Confirm the meaning of ShippingDate before enabling due-date reports'), { code: 'shipping_date_unconfirmed' });
@@ -369,12 +371,12 @@ class ShipXClient {
         { orderId: 10, orderDocumentNo: 'SO011', status: 9999 },
       ].map(order => ({ orderType: 0, ...order })) : [];
     }
-    return this.listOrdersForDate(companyId, date, 'shippingDate', cancel);
+    return this.listOrdersForDate(companyId, date, 'shippingDate', cancel, { orderDateFrom });
   }
-  async listOrdersForDate(companyId, date, dateField, cancel, beforeTime) {
+  async listOrdersForDate(companyId, date, dateField, cancel, { dispatchRound = false, orderDateFrom } = {}) {
     await ensureCompanyAccess(this,companyId,cancel);
-    if (beforeTime && (beforeTime !== '14:00' || dateField !== 'orderDate')) throw new Error('Unsupported order cutoff');
-    const { from, to } = beforeTime ? orderCutoffRange(date) : { from: date + 'T00:00:00+07:00', to: date + 'T23:59:59.999+07:00' };
+    const { from, to } = dispatchRound ? orderCutoffRange(date) : { from: date + 'T00:00:00+07:00', to: date + 'T23:59:59.999+07:00' };
+    const fromTime = Date.parse(from), toTime = Date.parse(to);
     const range = dateField === 'shippingDate' ? { shippingStartDate: from, shippingEndDate: to } : { startDate: from, endDate: to };
     const deadline = AbortSignal.timeout(14000), ids = new Set(), orders = [];
     const signal = cancel ? AbortSignal.any([deadline, cancel]) : deadline;
@@ -394,24 +396,35 @@ class ShipXClient {
         if (order?.companyId !== companyId) throw error('order_company_not_verified');
         if (!isCompanyId(order.orderId) || ids.has(order.orderId)) throw error('order_identity_not_verified');
         const orderDay = echoedDay(order[dateField]);
-        if (orderDay !== date && (!beforeTime || orderDay !== from.slice(0, 10))) throw error('order_date_not_verified');
-        if (beforeTime && !Number.isFinite(scanTimestamp(order[dateField]))) throw error('order_time_not_verified');
+        if (orderDay !== date && (!dispatchRound || orderDay !== from.slice(0, 10))) throw error('order_date_not_verified');
         if (!Number.isSafeInteger(order.status)) throw error('order_status_not_verified');
         ids.add(order.orderId);
-        orders.push({ orderId: order.orderId, orderDocumentNo: orderDisplayNo(order), ...(beforeTime ? { orderedAt: scanTimestamp(order[dateField]) } : {}),
+        if (dispatchRound) {
+          const orderedAt = scanTimestamp(order.orderDate);
+          if (!Number.isFinite(orderedAt)) throw error('order_time_not_verified');
+          if (orderedAt < fromTime || orderedAt > toTime) continue;
+        }
+        if (orderDateFrom) {
+          const createdDay = echoedDay(order.orderDate);
+          if (!createdDay) throw error('order_date_not_verified');
+          if (createdDay < orderDateFrom || createdDay > date) continue;
+        }
+        orders.push({ orderId: order.orderId, orderDocumentNo: orderDisplayNo(order),
           shippingPlatform: safeText(order.shippingPlatform), status: order.status, orderType: order.orderType });
       }
       if (!hasMore) {
-        if (totalCount !== undefined && totalCount !== orders.length) throw error('incomplete_order_list');
-        return beforeTime ? orders.filter(order => order.orderedAt >= Date.parse(from) && order.orderedAt <= Date.parse(to)) : orders;
+        if (totalCount !== undefined && totalCount !== ids.size) throw error('incomplete_order_list');
+        return orders;
       }
       if (!rows.length) break;
     }
     throw error('order_complete_scan_limit');
   }
-  async shippingProgress(companyId, now = new Date(), offset = 0) {
+  async shippingProgress(companyId, now = new Date(), offset = 0, { allDue = false } = {}) {
     const [date] = reportDates(1, now, offset);
-    return shippingSummary(date, await this.ordersDueForShipping(companyId, date));
+    const orderDateFrom = allDue ? undefined : dayBefore(date, 2);
+    const orders = await this.ordersDueForShipping(companyId, date, undefined, orderDateFrom);
+    return { ...shippingSummary(date, orders), orderDateFrom };
   }
   async shippingFollowUp(companyId, cutoff, cancel) {
     const [date] = reportDates(1, cutoff);

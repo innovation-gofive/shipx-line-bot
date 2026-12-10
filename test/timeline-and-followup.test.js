@@ -160,7 +160,7 @@ test('one timeline card has connecting lines, one current-status summary and a s
 async function issuesReport() {
   const client = new ShipXClient(config, async url => {
     assert.equal(url.pathname, SHIPPING_ENDPOINT);
-    return Response.json({ data: { data: Array.from({ length: 15 }, (_, i) => ({ companyId: 101, orderId: i + 1, orderDocumentNo: `FOLLOW-${i + 1}`, status: i === 13 ? 9999 : i === 14 ? 2004 : 2001, shippingDate: '2026-12-02T08:00:00+07:00', orderType: i % 2, shippingAddress: 'PRIVATE' })), hasMore: false } });
+    return Response.json({ data: { data: Array.from({ length: 15 }, (_, i) => ({ companyId: 101, orderId: i + 1, orderDocumentNo: `FOLLOW-${i + 1}`, status: i === 13 ? 9999 : i === 14 ? 2004 : 2001, orderDate: '2026-12-01', shippingDate: '2026-12-02T08:00:00+07:00', orderType: i % 2, shippingAddress: 'PRIVATE' })), hasMore: false } });
   });
   return client.shippingProgress(101, new Date('2026-12-02T14:30:00+07:00'));
 }
@@ -209,12 +209,15 @@ test('packing progress links contain exactly the unpacked total after AI layout,
   const rows = Object.values(snapshot.orders.items).flat();
   assert.equal(snapshot.orders.filter, 'unpacked');
   assert.equal(snapshot.day, report.date);
+  assert.equal(snapshot.orders.orderDateFrom, '2026-11-30');
   assert.equal(rows.length, report.toPack);
   assert(rows.some(row => row.orderNo === 'FOLLOW-13'));
   assert(rows.every(row => row.stage === 'notReady'));
   assert(!rows.some(row => ['FOLLOW-14', 'FOLLOW-15'].includes(row.orderNo)));
   assert.doesNotMatch(JSON.stringify(snapshot), /PRIVATE/);
-  assert.match(renderShippingReport(snapshot), /ออเดอร์ที่ยังแพ็คไม่เสร็จ/);
+  const html = renderShippingReport(snapshot);
+  assert.match(html, /ออเดอร์ที่ยังแพ็คไม่เสร็จ/);
+  assert.match(html, /ช่วงวันที่สั่ง 30\/11\/2026–02\/12\/2026/);
   assert.equal(store.shippingReport(token, Date.now() + 86400001), null);
 });
 

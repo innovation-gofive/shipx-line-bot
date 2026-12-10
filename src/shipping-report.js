@@ -16,6 +16,9 @@ function renderShippingReport({ companyName, day, time, orders }) {
   const issuesOnly = orders.kind === 'issues';
   const unpackedOnly = issuesOnly && orders.filter === 'unpacked';
   const orderRound = issuesOnly && orders.basis === 'order_cutoff';
+  const roundWindow = orders.cutoffMinuteInclusive ? 'ตั้งแต่ 14:01 น. ของวันก่อนหน้า ถึงจบนาที 14:00 น. ของรอบนี้' :
+    'ตั้งแต่ 14:00 น. ของวันก่อนหน้า ถึงก่อน 14:00 น. ของรอบนี้';
+  const orderDateFrom = orders.orderDateFrom;
   if (issuesOnly) orders = orders.items;
   const sections = shippingOrderSections(orders);
   const total = sections.reduce((sum, section) => sum + section.count, 0);
@@ -35,7 +38,8 @@ function renderShippingReport({ companyName, day, time, orders }) {
     <h1>${unpackedOnly ? 'ออเดอร์ที่ยังแพ็คไม่เสร็จ' : issuesOnly ? 'ออเดอร์ที่ต้องติดตาม' : 'ออเดอร์ที่ยังไม่ได้จัดส่ง'}</h1>
     <p class="company">${escape(companyName)}</p>
     <p class="report-time">${orderRound ? 'รอบจัดส่ง' : 'กำหนดส่ง'} ${escape(day.split('-').reverse().join('/'))} · ${orderRound ? 'ข้อมูล ณ' : 'รอบ'} ${escape(time)} น. (เวลาไทย)</p>
-    ${orderRound ? '<p class="report-time">นับเวลาสั่งซื้อตั้งแต่ 14:00 น. ของวันก่อนหน้า ถึงก่อน 14:00 น. ของรอบนี้ · สถานะ ณ เวลาที่สร้างรายงาน</p>' : ''}
+    ${orderRound ? `<p class="report-time">นับเวลาสั่งซื้อ${roundWindow} · สถานะ ณ เวลาที่สร้างรายงาน</p>` : ''}
+    ${orderDateFrom ? `<p class="report-time">ช่วงวันที่สั่ง ${escape(orderDateFrom.split('-').reverse().join('/'))}–${escape(day.split('-').reverse().join('/'))}</p>` : ''}
     <p class="report-total"><strong>${number.format(total)}</strong> ออเดอร์</p>
   </header>${groups || '<p class="empty">ไม่มีออเดอร์ที่ต้องติดตามในรอบนี้</p>'}`;
 }
@@ -96,7 +100,8 @@ function shippingIssuesLink(store, group, report, time, origin, now = Date.now()
       Object.values(items).reduce((sum, rows) => sum + rows.length, 0) !== expected) return undefined;
   const link = new URL('/shipping-orders', origin);
   link.hash = store.saveShippingReport(group, report.date, time, { kind: 'issues', source, ...(unpackedOnly ? { filter } : {}),
-    ...(report.basis === 'order_cutoff' ? { basis: 'order_cutoff' } : {}), items }, now);
+    ...(report.basis === 'order_cutoff' ? { basis: 'order_cutoff', cutoffMinuteInclusive: true } : {}),
+    ...(report.orderDateFrom ? { orderDateFrom: report.orderDateFrom } : {}), items }, now);
   return link.href;
 }
 

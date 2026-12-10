@@ -11,7 +11,7 @@ const groupId = 'C' + '1'.repeat(32);
 const config = { shipxBaseUrl: 'https://api.example.test', shipxApiKey: 'test-key', origin: 'https://bot.example.test', adminPassword: 'long-test-password' };
 const now = new Date('2026-11-30T15:00:00+07:00');
 
-test('14:00 customer order cutoff is exclusive in Bangkok and packing, problems and returns never overlap', async () => {
+test('the 14:00 minute is included in the Bangkok cutoff and packing, problems and returns never overlap', async () => {
   const fixture = [
     ['2026-11-29T13:59:59.999+07:00', 2002], ['2026-11-29T07:00:00Z', 2002],
     ['2026-11-29T23:59:59.999', 2004],
@@ -25,14 +25,14 @@ test('14:00 customer order cutoff is exclusive in Bangkok and packing, problems 
   const client = new ShipXClient(config, async (url, options) => {
     assert.equal(url.pathname, SHIPPING_ENDPOINT);
     const query = JSON.parse(options.body);
-    assert.equal(query.startDate, '2026-11-29T14:00:00+07:00');
-    assert.equal(query.endDate, '2026-11-30T13:59:59.999+07:00');
+    assert.equal(query.startDate, '2026-11-29T14:01:00+07:00');
+    assert.equal(query.endDate, '2026-11-30T14:00:59.999+07:00');
     assert.equal(query.status, undefined);
     return Response.json({ data: { data: fixture.map(([orderDate, status], index) => ({ companyId: 101, orderId: index + 1, orderDate, status })), totalCount: fixture.length } });
   });
   const [day] = await client.orderOverview(101, 1, now);
   assert.equal(day.total, 12);
-  assert.deepEqual([day.cancelled, day.packed, day.unpacked, day.problems, day.returns, day.unknown], [1, 4, 2, 2, 2, 1]);
+  assert.deepEqual([day.cancelled, day.packed, day.unpacked, day.problems, day.returns, day.unknown], [1, 5, 1, 2, 2, 1]);
   assert.equal(day.total, day.cancelled + day.packed + day.unpacked + day.problems + day.returns + day.unknown);
   const reply = overviewReply([day]);
   assert.match(reply.text, /มีปัญหา \/ ของหมด: 2/);

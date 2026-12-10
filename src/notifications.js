@@ -105,7 +105,7 @@ function createNotifications({ config, store, shipx, line, shippingReports = nul
             savePayload(messages);
           });
         } else {
-          const report = await shipx.shippingProgress(job.company_id, now);
+          const report = await shipx.shippingProgress(job.company_id, now, 0, { allDue: true });
           if (!matches()) { finish('cancelled'); return; }
           if (!report.toPack && !report.unknown) {
             finish('no_issues');

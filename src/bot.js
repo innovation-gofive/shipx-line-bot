@@ -141,8 +141,9 @@ async function answerCommand({ store, shipx, groupId, text, actor = null, questi
       reply = stockOverviewReply(report, command.type === 'stock_reorder', group.company_name, 0, stockReportLink(store, group, report, shipx.config?.origin));
       outcome = 'success';
     } else if (['shipping', 'shipping_issues'].includes(command.type)) {
-      const report = await shipx.shippingProgress(group.company_id, new Date(), command.offset || 0);
-      reply = shippingReply(report, command.type === 'shipping_issues');
+      const issuesOnly = command.type === 'shipping_issues';
+      const report = await shipx.shippingProgress(group.company_id, new Date(), command.offset || 0, { allDue: issuesOnly });
+      reply = shippingReply(report, issuesOnly);
       issuesReport = report;
       outcome = 'success';
     } else if (command.type === 'daily_shipped') {

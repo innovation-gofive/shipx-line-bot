@@ -107,11 +107,11 @@ test('daily overview requests each Bangkok date and separates packing, shipping,
     assert.equal(url.pathname, DAILY_ENDPOINT); assert.deepEqual(url.searchParams.getAll('companyIds'), ['101']);
     const from = url.searchParams.get('fromDate'), to = url.searchParams.get('toDate');
     seen.push(from); assert.equal(Date.parse(to) - Date.parse(from), 86400000 - 1);
-    assert.match(from, /T14:00:00\+07:00$/); assert.match(to, /T13:59:59\.999\+07:00$/);
+    assert.match(from, /T14:01:00\+07:00$/); assert.match(to, /T14:00:59\.999\+07:00$/);
     return response(daily(url));
   });
   const results = await client.orderOverview(101, 3, now);
-  assert.deepEqual(seen, ['2026-11-04T14:00:00+07:00','2026-11-03T14:00:00+07:00','2026-11-02T14:00:00+07:00']);
+  assert.deepEqual(seen, ['2026-11-04T14:01:00+07:00','2026-11-03T14:01:00+07:00','2026-11-02T14:01:00+07:00']);
   const { unpacked, awaitingShipment, attention, unknown, complete, pendingStatuses } = results[0];
   assert.deepEqual([unpacked, awaitingShipment, attention, unknown, complete], [5,4,2,3,2]);
   assert(pendingStatuses.some(x=>x.label==='กำลังแพ็คสินค้า' && x.count===3));
@@ -132,7 +132,7 @@ test('overview uses a complete company-scoped order list by order date without s
     assert.notEqual(url.pathname, DAILY_ENDPOINT);
     const filter = JSON.parse(options.body);
     assert.deepEqual(filter.companyIds, [101]);
-    assert.equal(filter.startDate, '2026-11-04T14:00:00+07:00');
+    assert.equal(filter.startDate, '2026-11-04T14:01:00+07:00');
     assert.equal(filter.shippingStartDate, undefined);
     assert.equal(filter.status, undefined);
     const data = [{ companyId: 101, orderId: 7, orderDate: '2026-11-04T18:00:00Z', status: 3001 }];

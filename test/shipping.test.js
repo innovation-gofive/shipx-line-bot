@@ -11,15 +11,15 @@ const { shippingReply, stockReply } = require('../src/replies');
 const groupId = 'C'+'1'.repeat(32), now = new Date('2026-11-05T09:00:00Z');
 const config = { shipxBaseUrl:'https://example.test', shipxApiKey:'test-key', shippingDateIsDueDate:true };
 const response = data => Response.json(data);
-const row = (orderId, status) => ({ orderId, companyId:101, shippingDate:'2026-11-05T08:00:00+07:00', orderDocumentNo:'SO'+orderId, status, shippingPlatform:'Shopee', customerPhone:'SECRET', shippingAddress:'SECRET' });
-const page = (rows, hasMore=false) => response({data:{data:rows,hasMore}});
+const row = (orderId, status) => ({ orderId, companyId:101, orderDate:'2026-11-05T07:00:00+07:00', shippingDate:'2026-11-05T08:00:00+07:00', orderDocumentNo:'SO'+orderId, status, shippingPlatform:'Shopee', customerPhone:'SECRET', shippingAddress:'SECRET' });
+const page = (rows, hasMore=false, totalCount) => response({data:{data:rows,hasMore,totalCount}});
 function setup(t) {
   const store=new Store(':memory:'); store.seedDemo(); t.after(()=>store.close());
   const map=(extra={}) => store.mapGroup(groupId,{companyId:101, active:true, orderEnabled:true,stockEnabled:true,reportEnabled:true,alertsEnabled:true,name:'Test',revision:store.group(groupId).revision,...extra},'admin');
   map(); return {store,map};
 }
 
-test('shipping progress scans all pages using shipping dates, never order creation dates', async () => {
+test('packing progress verifies all due-date pages and counts only orders placed on the three Bangkok dates', async () => {
   let calls=0;
   const client=new ShipXClient(config,async (url, options)=>{
     assert.equal(url.pathname,SHIPPING_ENDPOINT);assert.equal(options.method,'POST');
@@ -31,13 +31,18 @@ test('shipping progress scans all pages using shipping dates, never order creati
     assert.equal(body.pageNumber,++calls);
     return calls===1 ? page([
       { ...row(1,2003), orderDate: '2026-11-04T10:00:00+07:00' },
-      { ...row(2,2004), shippingDate: '2026-11-04T20:00:00Z' },
+      { ...row(2,2004), orderDate: '2026-11-02T17:00:00Z', shippingDate: '2026-11-04T20:00:00Z' },
       row(3,2005),row(4,4001),row(5,4002),
-    ],true) :
-      page([row(6,1001),row(7,2002),row(8,3004),row(9,3001),row(10,5001),row(11,9999)]);
+      { ...row(12,2002), orderDate: '2026-11-02T16:59:59.999Z' },
+    ],true,13) :
+      page([row(6,1001),row(7,2002),row(8,3004),row(9,3001),row(10,5001),row(11,9999),
+        { ...row(13,2002), orderDate: '2026-11-06' }],false,13);
   });
   const result=await client.shippingProgress(101,now);
   assert.deepEqual([result.scheduled,result.due,result.packed,result.toPack,result.readyToShip,result.shipped,result.cancelled,result.returns,result.unknown,result.packedPercent],[11,9,5,3,2,3,1,1,1,55.6]);
+  assert.equal(result.orderDateFrom,'2026-11-03');
+  assert.match(shippingReply(result).text,/ช่วงวันที่สั่ง 03\/11\/2026–05\/11\/2026/);
+  assert(!Object.values(result.followUp).flat().some(item=>['SO12','SO13'].includes(item.orderNo)));
   assert(!JSON.stringify(result).includes('SECRET'));
   assert.equal(calls,2);
 });
@@ -64,7 +69,8 @@ test('packing progress shows complete only after every order due has been packed
 });
 
 test('shipping totals fail closed on wrong/missing owner, wrong date, malformed/duplicate rows or incomplete pagination', async () => {
-  for(const broken of [{...row(1,2002),companyId:202},{...row(1,2002),companyId:undefined},{...row(1,2002),shippingDate:'2026-11-04T23:59:00+07:00'},{...row(1,2002),status:undefined}]) {
+  for(const broken of [{...row(1,2002),companyId:202},{...row(1,2002),companyId:undefined},{...row(1,2002),shippingDate:'2026-11-04T23:59:00+07:00'},
+    {...row(1,2002),orderDate:undefined},{...row(1,2002),status:undefined}]) {
     const client=new ShipXClient(config,async()=>page([broken]));
     await assert.rejects(client.shippingProgress(101,now),/not verified/);
   }
@@ -76,6 +82,12 @@ test('shipping totals fail closed on wrong/missing owner, wrong date, malformed/
   await assert.rejects(bad.shippingProgress(101,now),/pagination/);
   const incomplete=new ShipXClient(config,async()=>response({data:{data:[row(1,2002)],totalCount:100,hasMore:false}}));
   await assert.rejects(incomplete.shippingProgress(101,now),/incomplete order list/);
+});
+
+test('due-order alerts still track an older order that needs packing', async () => {
+  const client = new ShipXClient(config, async () => page([{ ...row(1,2002), orderDate: '2026-10-31' }]));
+  assert.equal((await client.shippingProgress(101,now)).toPack,0);
+  assert.equal((await client.shippingProgress(101,now,0,{ allDue: true })).toPack,1);
 });
 
 test('shipping function selection dispatches to the scoped API and calculates pack totals', async t => {
