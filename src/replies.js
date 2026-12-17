@@ -1,5 +1,5 @@
 const { shippingOrderSections, shippingPlatforms, expressPlatform } = require('./shipping-report');
-const { statusTheme } = require('./status');
+const { statusTheme, CANCEL_PENDING_LABEL } = require('./status');
 const { stockCoverage } = require('./stock-report');
 const { TIMELINE_PAGE_SIZE } = require('./order-timeline');
 const ink = '#172338', muted = '#667489', accent = '#0B62BE', warning = '#9C420E';
@@ -163,9 +163,10 @@ function addOrderMonitorLinks(reply, links) {
     if (!entry || !entry.count) return;
     const sectionBox = reply.message.contents.body.contents[start + index];
     if (sectionBox?.type !== 'box') return;
-    sectionBox.contents.push(entry.url ? text(`ดูออเดอร์ที่ยังไม่แพ็ค (${fmt(entry.count)}) ›`, {
+    const label = entry.toReview ? 'ดูออเดอร์ที่ต้องติดตาม' : 'ดูออเดอร์ที่ยังไม่แพ็ค';
+    sectionBox.contents.push(entry.url ? text(`${label} (${fmt(entry.count)}) ›`, {
       size: 'xs', color: accent, align: 'center', margin: 'md',
-      action: { type: 'uri', label: 'ดูออเดอร์ที่ยังไม่แพ็ค', uri: entry.url },
+      action: { type: 'uri', label: 'ดูรายการออเดอร์', uri: entry.url },
     }) : text('รายการออเดอร์ยังไม่พร้อม กรุณาลองสอบถามใหม่', { size: 'xs', color: muted, margin: 'sm' }));
   });
   return reply;
@@ -209,21 +210,23 @@ function stockReply(stock) {
 }
 
 function overviewReply(days, offset = 0) {
-  const entries = days.map((day, index) => ({ day, offset: offset + index })).filter(({ day, offset: dayOffset }) =>
-    days.length === 1 || dayOffset <= 1 || day.unpacked || (day.problems ?? day.attention) || day.unknown);
+  const entries = days.map((day, index) => ({ day, offset: offset === null ? null : offset + index })).filter(({ day, offset: dayOffset }) =>
+    days.length === 1 || dayOffset <= 1 || day.unpacked || (day.problems ?? day.attention) || day.pendingCancellation || day.unknown);
   days = entries.map(entry => entry.day);
   const hasPending = days.some(d => d.unpacked || d.awaitingShipment || d.attention);
   const hasUnknown = days.some(d => d.unknown);
   const status = hasPending ? 'ยังมีออเดอร์ที่ต้องดำเนินการค่ะ' :
     hasUnknown ? 'มีบางออเดอร์ที่ยังแยกสถานะไม่ได้ค่ะ' : 'ไม่พบออเดอร์ค้างในสถานะที่ตรวจได้ค่ะ';
   const dayLabels = ['วันนี้', 'เมื่อวาน', 'สองวันก่อน'];
-  const subtitle = days.length === 1 ? `รอบจัดส่ง${dayLabels[entries[0].offset]} · ${dateLabel(days[0].date)}` : 'สรุปออเดอร์ตามรอบจัดส่ง · ตัดรอบ 14:00 น.';
+  const selectedDay = days.length === 1 ? dayLabels[entries[0].offset] : undefined;
+  const subtitle = days.length === 1 ? `กำหนดส่ง${selectedDay ? `${selectedDay} ·` : ''} ${dateLabel(days[0].date)}` : 'สรุปออเดอร์ตามวันกำหนดส่ง';
   const sections = days.map((day, i) => ({
     date: day.date,
     heading: days.length > 1 ? `${dayLabels[entries[i].offset]} · ${dateLabel(day.date)}` : undefined,
     rows: [
       ...(days.length > 1 ? [['ออเดอร์ทั้งหมด', fmt(day.total)]] : []),
       ['ยกเลิก', Number.isInteger(day.cancelled) ? fmt(day.cancelled) : 'ยังตรวจสอบไม่ได้', false, { color: '#E11D48' }],
+      ...(day.pendingCancellation ? [[CANCEL_PENDING_LABEL, fmt(day.pendingCancellation), true, { color: statusTheme(CANCEL_PENDING_LABEL).color }]] : []),
       ['แพ็คแล้ว', fmt(day.packed ?? day.awaitingShipment + day.complete - (day.cancelled || 0)), false, { color: '#059669' }],
       ['ยังไม่แพ็ค', fmt(day.unpacked), day.unpacked > 0],
       ['มีปัญหา / ของหมด', fmt(day.problems ?? day.attention), (day.problems ?? day.attention) > 0, { color: '#E11D48' }],
@@ -232,9 +235,9 @@ function overviewReply(days, offset = 0) {
     ],
   }));
   const reply = withVariables(card('📋 มอนิเตอร์ออเดอร์', subtitle, sections,
-    'นับเวลาสั่งตั้งแต่ 14:01 น. ของวันก่อนหน้า ถึง 14:00 น. ของวันที่แสดง (รวมทั้งนาที 14:00 ตามเวลาไทย)', status,
-    days.length === 1 ? { label: 'ออเดอร์ในรอบจัดส่ง', value: `${fmt(days[0].total)} ออเดอร์` } : undefined), {
-    cutoff: '14:00', total: fmt(days.reduce((sum, day) => sum + day.total, 0)),
+    'อ้างอิงวันกำหนดส่งใน ShipX ตามเวลาไทย', status,
+    days.length === 1 ? { label: 'ออเดอร์ตามกำหนดส่ง', value: `${fmt(days[0].total)} ออเดอร์` } : undefined), {
+    total: fmt(days.reduce((sum, day) => sum + day.total, 0)),
     unpacked: fmt(days.reduce((sum, day) => sum + day.unpacked, 0)),
     unknown: fmt(days.reduce((sum, day) => sum + day.unknown, 0)),
   });
@@ -272,9 +275,11 @@ function shippingReply(report, issuesOnly = false, notificationTime = null) {
       detail: report.toPack > report.problems.length ? `แสดง ${report.problems.length} รายการแรกจากทั้งหมด ${fmt(report.toPack)} รายการ` : undefined,
     });
   }
-  const subtitle = `กำหนดส่ง ${dateLabel(report.date)} · ${notificationTime ? `แจ้งเตือนรอบ ${notificationTime} น.` : 'เวลาไทย'}`;
+  const selectedDate = dateLabel(report.date);
+  const title = issuesOnly ? '⚠️ ออเดอร์ที่ต้องติดตาม' : `🚚 มอนิเตอร์ออเดอร์วันที่ ${selectedDate}`;
+  const subtitle = issuesOnly ? `กำหนดส่ง ${selectedDate} · ${notificationTime ? `แจ้งเตือนรอบ ${notificationTime} น.` : 'เวลาไทย'}` : 'วันกำหนดส่งตามเวลาไทย';
   const note = issuesOnly ? 'กรุณาตรวจสอบออเดอร์ที่ยังแพ็คไม่เสร็จก่อนส่งค่ะ' : [
-    ...(report.orderDateFrom ? [`ช่วงวันที่สั่ง ${dateLabel(report.orderDateFrom)}–${dateLabel(report.date)}`] : []),
+    ...(report.orderDateFrom ? [`ช่วงวันที่สั่ง ${dateLabel(report.orderDateFrom)}–${selectedDate}`] : []),
     'ยอดที่ต้องแพ็คหักออเดอร์ยกเลิกและคืนสินค้าแล้ว',
   ].join(' · ');
   const packingMetric = report.due ? {
@@ -282,7 +287,7 @@ function shippingReply(report, issuesOnly = false, notificationTime = null) {
     value: `${fmt(report.packedPercent)}%`,
     warning: report.packed < report.due,
   } : { label: 'ตามกำหนดส่งที่เลือก', value: 'ไม่มีออเดอร์ต้องแพ็ค' };
-  const reply = withVariables(card(issuesOnly ? '⚠️ ออเดอร์ที่ต้องติดตาม' : '🚚 ความคืบหน้าแพ็คตามกำหนดส่ง', subtitle, sections, note,
+  const reply = withVariables(card(title, subtitle, sections, note,
     `ต้องส่ง ${fmt(report.due)} · แพ็คแล้ว ${fmt(report.packed)} · ยังไม่เสร็จ ${fmt(report.toPack)}`,
     issuesOnly ? { label: 'ออเดอร์ที่ควรติดตามก่อนส่ง', value: `${fmt(report.toPack + report.unknown)} ออเดอร์`, warning: report.toPack + report.unknown > 0 } : packingMetric), {
     scheduled: fmt(report.scheduled), due: fmt(report.due),

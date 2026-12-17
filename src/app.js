@@ -20,7 +20,7 @@ const { stockReportPage } = require('./stock-page');
 const { stockCoverage, stockStatus } = require('./stock-report');
 const { stockExportFilename, stockWorkbook } = require('./stock-export');
 const { DEFAULT_NOTIFICATION_TIME, DEFAULT_SHIPPING_SUMMARY_TIME, NOTIFICATION_TIME_ZONE } = require('./notification-time');
-const { isCompanyId, COMPANY_ENDPOINT, SEARCH_ENDPOINT, STOCK_ENDPOINT, DAILY_ENDPOINT, SALES_ENDPOINT, SHIPPING_ENDPOINT, SHIPPING_HISTORY_ENDPOINT } = require('./shipx');
+const { isCompanyId, COMPANY_ENDPOINT, SEARCH_ENDPOINT, STOCK_ENDPOINT, SALES_ENDPOINT, SHIPPING_ENDPOINT, SHIPPING_HISTORY_ENDPOINT } = require('./shipx');
 const deriveKey = promisify(scrypt);
 const hash = value => createHash('sha256').update(value).digest('hex');
 const fail = (message, status = 400) => Object.assign(new Error(message), { status });
@@ -241,7 +241,7 @@ async function createApp({ config, store, shipx, line, tokens = null }) {
     aiConfigured: !!classify, aiResponseConfigured: !!present, aiChatConfigured: !!chat,
     aiModel: config.openaiModel || DEFAULT_MODEL, aiResponseModel: config.openaiResponseModel || config.openaiModel || DEFAULT_MODEL,
     searchEndpoint: SEARCH_ENDPOINT, companyEndpoint: COMPANY_ENDPOINT,
-    stockEndpoint: STOCK_ENDPOINT, overviewEndpoint: DAILY_ENDPOINT, salesEndpoint: SALES_ENDPOINT,
+    stockEndpoint: STOCK_ENDPOINT, overviewEndpoint: SHIPPING_ENDPOINT, salesEndpoint: SALES_ENDPOINT,
     shippingEndpoint: SHIPPING_ENDPOINT, shippingDateConfirmed: config.demo || !!config.shippingDateIsDueDate,
     notificationTime: DEFAULT_NOTIFICATION_TIME, notificationTimeZone: NOTIFICATION_TIME_ZONE,
     shippingHistoryEndpoint: SHIPPING_HISTORY_ENDPOINT, shippingSummaryTime: DEFAULT_SHIPPING_SUMMARY_TIME,

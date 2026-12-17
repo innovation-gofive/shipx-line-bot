@@ -1,4 +1,4 @@
-const { SEARCH_ENDPOINT, VARIANT_ENDPOINT, STOCK_ENDPOINT, DAILY_ENDPOINT, SALES_ENDPOINT, SHIPPING_ENDPOINT, SHIPPING_HISTORY_ENDPOINT, ORDER_TIMELINE_ENDPOINT, reportDates } = require('./shipx');
+const { SEARCH_ENDPOINT, VARIANT_ENDPOINT, STOCK_ENDPOINT, SALES_ENDPOINT, SHIPPING_ENDPOINT, SHIPPING_HISTORY_ENDPOINT, ORDER_TIMELINE_ENDPOINT, reportDates } = require('./shipx');
 const { serviceError } = require('./service-error');
 const { parseCommand, interpret, createClassifier, HELP } = require('./intent');
 const { createPresenter } = require('./ai-response');
@@ -21,7 +21,7 @@ const features = {
   stock: { permission: 'stock_enabled', action: 'stock.lookup', endpoint: VARIANT_ENDPOINT + ' + ' + STOCK_ENDPOINT, label: 'สอบถามสต๊อก' },
   stock_overview: { permission: 'stock_enabled', action: 'stock.overview', endpoint: STOCK_ENDPOINT, label: 'ดูภาพรวมสต๊อก' },
   stock_reorder: { permission: 'stock_enabled', action: 'stock.reorder', endpoint: STOCK_ENDPOINT, label: 'ดูสินค้าถึงจุด Reorder' },
-  overview: { permission: 'report_enabled', action: 'report.overview', endpoint: SHIPPING_ENDPOINT + ' / ' + DAILY_ENDPOINT, label: 'ดูรายงานออเดอร์' },
+  overview: { permission: 'report_enabled', action: 'report.overview', endpoint: SHIPPING_ENDPOINT, label: 'ดูรายงานออเดอร์' },
   sales: { permission: 'report_enabled', action: 'report.sales', endpoint: SALES_ENDPOINT, label: 'ดูรายงานยอดขาย' },
   shipping: { permission: 'report_enabled', action: 'report.shipping', endpoint: SHIPPING_ENDPOINT, label: 'ดูความคืบหน้าการจัดส่ง' },
   shipping_issues: { permission: 'report_enabled', action: 'report.shipping_issues', endpoint: SHIPPING_ENDPOINT, label: 'ดูออเดอร์ที่ต้องติดตาม' },
@@ -122,6 +122,7 @@ async function answerCommand({ store, shipx, groupId, text, actor = null, questi
   if (!stillAllowed()) return changed();
   let reply, outcome, issuesReport, overviewReports, deferred = false, configurationRequired = false, accessUnavailable = false;
   audit.endpoint = feature.endpoint;
+  const selectedDay = command.date ? new Date(`${command.date}T00:00:00+07:00`) : undefined;
   try {
     if (command.type === 'order') {
       const result = await shipx.findOrder(group.company_id, command.reference);
@@ -142,7 +143,7 @@ async function answerCommand({ store, shipx, groupId, text, actor = null, questi
       outcome = 'success';
     } else if (['shipping', 'shipping_issues'].includes(command.type)) {
       const issuesOnly = command.type === 'shipping_issues';
-      const report = await shipx.shippingProgress(group.company_id, new Date(), command.offset || 0, { allDue: issuesOnly });
+      const report = await shipx.shippingProgress(group.company_id, selectedDay || new Date(), command.offset || 0, { allDue: issuesOnly });
       reply = shippingReply(report, issuesOnly);
       issuesReport = report;
       outcome = 'success';
@@ -174,8 +175,8 @@ async function answerCommand({ store, shipx, groupId, text, actor = null, questi
       const now = new Date(), offset = command.offset || 0;
       if (command.type === 'sales') reply = salesReply(await shipx.salesReport(group.company_id, command.days, now, offset));
       else {
-        overviewReports = await shipx.orderOverview(group.company_id, command.days, now, offset);
-        reply = overviewReply(overviewReports, offset);
+        overviewReports = await shipx.orderOverview(group.company_id, command.days, selectedDay || now, offset);
+        reply = overviewReply(overviewReports, command.date ? null : offset);
       }
       outcome = 'success';
     }
@@ -208,8 +209,7 @@ async function answerCommand({ store, shipx, groupId, text, actor = null, questi
     if (deferred) return { ...reply, revision: group.revision };
     if (overviewReports) {
       const now = Date.now(), time = bangkokTime.format(new Date(now));
-      addOrderMonitorLinks(reply, overviewReports.map(day => ({ date: day.date, count: day.unpacked,
-        url: orderMonitorLink(store, group, day, time, shipx.config?.origin, now) })));
+      addOrderMonitorLinks(reply, overviewReports.map(day => orderMonitorLink(store, group, day, time, shipx.config?.origin, now)));
     }
     if (issuesReport) {
       const unpackedOnly = command.type === 'shipping';

@@ -44,7 +44,7 @@ function parts(text) {
   return { refs, tokens };
 }
 
-function reportPeriod(text) {
+function reportPeriod(text, defaultDays = 3) {
   if (unsupportedDates.test(text)) return null;
   const explicit = /(?:ย้อนหลัง|ล่าสุด|last)\s*(\d+)\s*(?:วัน|days?)|(?:ย้อนหลัง|ล่าสุด|last)\s*(\d+)/i.exec(text);
   if (explicit && !['2', '3'].includes(explicit[1] || explicit[2])) return null;
@@ -52,7 +52,24 @@ function reportPeriod(text) {
   const yesterday = !beforeYesterday && /เมื่อวาน|\byesterday\b/i.test(text);
   if (/ย้อนหลัง|\blast\b|[23]\s*(?:วัน|days?)/i.test(text) || (today && (yesterday || beforeYesterday))) return { days: 3 };
   if (beforeYesterday || yesterday) return { days: 1, offset: beforeYesterday ? 2 : 1 };
-  return { days: today ? 1 : 3 };
+  return { days: today ? 1 : defaultDays };
+}
+
+function datedMonitorCommand(text) {
+  const match = /^(.*?)\s*(?:วันที่|date)?\s*(?:(\d{4})-(\d{2})-(\d{2})|(\d{1,2})\/(\d{1,2})\/(\d{4}))(?:\s*(?:ให้หน่อย|หน่อย|ครับ|ค่ะ|คะ))*$/i.exec(text);
+  if (!match) return null;
+  const [, subject, isoYear, isoMonth, isoDay, localDay, localMonth, localYear] = match;
+  const report = subject.replace(/^(?:ขอ(?:ดู)?|ช่วย(?:ดู)?|ดู)\s*/, '');
+  const packing = /^(?:มอนิเตอร์ออเดอร์\s*ตามวันกำหนดส่ง|ความคืบหน้า\s*(?:แพ[็คก]|การจัดส่ง)(?:ตามกำหนดส่ง)?)$/.test(report);
+  const overview = /^(?:(?:มอนิเตอร์|monitor)(?:\s*(?:ออเดอร์|คำสั่งซื้อ|orders?))?|สรุปออเดอร์|รายงานออเดอร์)$/i.test(report);
+  if (!packing && !overview) return null;
+  const year = Number(isoYear || localYear);
+  const month = (isoMonth || localMonth).padStart(2, '0');
+  const day = (isoDay || localDay).padStart(2, '0');
+  const date = `${year >= 2400 ? year - 543 : year}-${month}-${day}`;
+  const instant = new Date(`${date}T00:00:00Z`);
+  if (!Number.isFinite(instant.getTime()) || instant.toISOString().slice(0, 10) !== date) return { type: 'help' };
+  return { type: packing ? 'shipping' : 'overview', days: 1, date };
 }
 
 function hasShipXTopic(text) {
@@ -72,7 +89,7 @@ function route(type, text, refs) {
     return { type, days: 1, ...(period.offset ? { offset: period.offset } : {}) };
   }
   if (type === 'overview' || type === 'sales') {
-    const period = reportPeriod(text);
+    const period = reportPeriod(text, type === 'overview' ? 1 : 3);
     return period && refs.length === 0 ? { type, ...period } : { type: 'help' };
   }
   return { type: 'help' };
@@ -85,6 +102,8 @@ function parseCommand(text) {
   if (!hasShipXTopic(clean)) return null;
   if(stockWords.test(clean)&&rankingWords.test(clean))return {type:'help'};
   if (/^(help|ช่วยเหลือ|วิธีใช้)$/i.test(clean)) return { type: 'help' };
+  const datedMonitor = datedMonitorCommand(clean);
+  if (datedMonitor) return datedMonitor;
   const exact = /^(order|status|สถานะ(?:ออเดอร์)?|เช็ค(?:สถานะ)?|stock|สต๊อก|สต็อก)\s+([A-Za-z0-9][A-Za-z0-9._/-]{0,99})$/i.exec(clean);
   if (exact) return route(stockWords.test(exact[1]) ? 'stock' : 'order', clean, [exact[2]]);
   const { refs } = parts(clean);
@@ -110,7 +129,7 @@ const toolsByType = {
   stock: ['lookup_sellable_stock', 'Read sellable quantity for one SKU.'],
   stock_overview: ['get_stock_overview', 'Read company-scoped sellable stock overview and number of SKUs needing replenishment.'],
   stock_reorder: ['get_reorder_stock', 'Read SKUs with sellable quantity at or below the ShipX reorder point.'],
-  overview: ['get_order_overview', 'Monitor each requested dispatch round using OrderDate from 14:01 Asia/Bangkok on the previous day through the full 14:00 minute on the round date. Include cancelled, packed, unpacked and problem counts.'],
+  overview: ['get_order_overview', 'Monitor orders by scheduled ShippingDate in Asia/Bangkok. Use today if no date is requested. Include cancelled, packed, unpacked, problem and unrecognized status counts.'],
   sales: ['get_sales_report', 'Read sales totals for the requested period.'],
   shipping: ['get_shipping_progress', 'Report packing progress for the selected ShippingDate and OrderDate within the three Bangkok calendar days ending on that date.'],
   shipping_issues: ['get_shipping_issues', 'Find scheduled-shipping orders that are not packed or have an issue and need attention before shipping.'],
@@ -149,7 +168,7 @@ function createClassifier(config, fetcher = fetch) {
 async function interpret(text, classify, allowedTypes) {
   const fallback = parseCommand(text);
   if(typeof text==='string'&&stockWords.test(text)&&rankingWords.test(text))return {type:'help'};
-  if (!classify || typeof text !== 'string' || text.length > 250) return fallback || { type: 'help' };
+  if (!classify || fallback?.date || typeof text !== 'string' || text.length > 250) return fallback || { type: 'help' };
   text = text.trim().replace(/[?!！？。]+$/u, '').trim();
   if (!hasShipXTopic(text)) return { type: 'help' };
   if (blocked.test(text)) return fallback || { type: 'help' };

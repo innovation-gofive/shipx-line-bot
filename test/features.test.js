@@ -8,10 +8,10 @@ const { Store } = require('../src/store');
 const { LineClient } = require('../src/line');
 const { answerCommand } = require('../src/bot');
 const { interpret, createClassifier } = require('../src/intent');
-const { ShipXClient, VARIANT_ENDPOINT, STOCK_ENDPOINT, DAILY_ENDPOINT, SALES_ENDPOINT } = require('../src/shipx');
+const { ShipXClient, VARIANT_ENDPOINT, STOCK_ENDPOINT, SHIPPING_ENDPOINT, SALES_ENDPOINT } = require('../src/shipx');
 
 const groupId = 'C' + '1'.repeat(32);
-const config = { shipxBaseUrl: 'https://example.test', shipxApiKey: 'fake' };
+const config = { shipxBaseUrl: 'https://example.test', shipxApiKey: 'fake', shippingDateIsDueDate: true };
 const now = new Date('2026-11-04T17:05:00Z'); // Just after midnight in Bangkok.
 const response = data => Response.json(data);
 const product = { variant: { productVariantId: 6, productMasterId: 7, sku: 'SKU001', variantName: 'สินค้า A' }, productMaster: { companyId: 101, productMasterId: 7 } };
@@ -92,50 +92,49 @@ test('a scoped barcode resolves to the verified SKU and only returns sellable st
   assert.deepEqual(calls, [VARIANT_ENDPOINT, '/api/v2/Inventory/search-barcode', VARIANT_ENDPOINT, STOCK_ENDPOINT]);
 });
 
-function daily(url, extra = {}) {
-  return {
-    appliedCompanyIds: [101], fromDate: url.searchParams.get('fromDate'), toDate: url.searchParams.get('toDate'),
-    totalOrders: 16, statusBreakdown: [[1003,2],[2002,3],[2004,4],[3004,1],[5001,1],[5002,2],[9999,2]].map(([statusCode,count])=>({statusCode,count})),
-    ...extra,
-  };
+function overviewRows(date, statuses) {
+  return statuses.map((status, index) => ({ companyId: 101, orderId: index + 1, shippingDate: date, status }));
 }
 
 test('daily overview requests each Bangkok date and separates packing, shipping, exceptions and unknowns', async () => {
   const seen = [];
-  const client = new ShipXClient(config, async url => {
-    if (url.pathname !== DAILY_ENDPOINT) return new Response('', { status: 404 });
-    assert.equal(url.pathname, DAILY_ENDPOINT); assert.deepEqual(url.searchParams.getAll('companyIds'), ['101']);
-    const from = url.searchParams.get('fromDate'), to = url.searchParams.get('toDate');
+  const client = new ShipXClient(config, async (url, options) => {
+    assert.equal(url.pathname, SHIPPING_ENDPOINT);
+    const { companyIds, shippingStartDate: from, shippingEndDate: to } = JSON.parse(options.body);
+    assert.deepEqual(companyIds, [101]);
     seen.push(from); assert.equal(Date.parse(to) - Date.parse(from), 86400000 - 1);
-    assert.match(from, /T14:01:00\+07:00$/); assert.match(to, /T14:00:59\.999\+07:00$/);
-    return response(daily(url));
+    assert.match(from, /T00:00:00\+07:00$/); assert.match(to, /T23:59:59\.999\+07:00$/);
+    const items = overviewRows(from.slice(0, 10), [1003, 1003, 2002, 2002, 2002, 2004, 2004, 2004, 2004, 3004, 5001, 5002, 5002, 9999, 9999]);
+    return response({ data: { items, totalCount: items.length } });
   });
   const results = await client.orderOverview(101, 3, now);
-  assert.deepEqual(seen, ['2026-11-04T14:01:00+07:00','2026-11-03T14:01:00+07:00','2026-11-02T14:01:00+07:00']);
-  const { unpacked, awaitingShipment, attention, unknown, complete, pendingStatuses } = results[0];
-  assert.deepEqual([unpacked, awaitingShipment, attention, unknown, complete], [5,4,2,3,2]);
-  assert(pendingStatuses.some(x=>x.label==='กำลังแพ็คสินค้า' && x.count===3));
-  assert(pendingStatuses.every(x=>x.label!=='คืนสินค้าแล้ว'));
+  assert.deepEqual(seen, ['2026-11-05T00:00:00+07:00', '2026-11-04T00:00:00+07:00', '2026-11-03T00:00:00+07:00']);
+  const { unpacked, awaitingShipment, attention, unknown, complete, followUp } = results[0];
+  assert.deepEqual([unpacked, awaitingShipment, attention, unknown, complete], [5,4,2,2,2]);
+  assert.equal(followUp.unknown.filter(row => row.status === 'กำลังแพ็คสินค้า').length, 3);
+  assert.equal(followUp.unknown.filter(row => row.stage === 'unknown').length, 2);
 });
 
 test('overview keeps cancelled orders in the gross total and shows the remainder separately', async () => {
-  const client = new ShipXClient(config, async url => response({ data: daily(url, {
-    totalOrders: 127, cancelledOrders: 5, statusBreakdown: [{ statusCode: 2004, count: 122 }, { statusCode: 3001, count: 5 }],
-  }) }));
+  const client = new ShipXClient(config, async (_url, options) => {
+    const { pageNumber } = JSON.parse(options.body);
+    const items = overviewRows('2026-11-05', [...Array(122).fill(2004), ...Array(5).fill(3001)]);
+    return response({ data: { items: items.slice((pageNumber - 1) * 100, pageNumber * 100), totalCount: items.length } });
+  });
   const rows = await client.orderOverview(101, 1, now);
   const reply = require('../src/replies').overviewReply(rows);
-  assert.match(reply.text, /ออเดอร์ในรอบจัดส่ง: 127 ออเดอร์\nยกเลิก: 5\nแพ็คแล้ว: 122/);
+  assert.match(reply.text, /ออเดอร์ตามกำหนดส่ง: 127 ออเดอร์\nยกเลิก: 5\nแพ็คแล้ว: 122/);
 });
 
-test('overview uses a complete company-scoped order list by order date without status filters', async () => {
+test('overview uses a complete company-scoped list by shipping date without order-date or status filters', async () => {
   const client = new ShipXClient(config, async (url, options) => {
-    assert.notEqual(url.pathname, DAILY_ENDPOINT);
+    assert.equal(url.pathname, SHIPPING_ENDPOINT);
     const filter = JSON.parse(options.body);
     assert.deepEqual(filter.companyIds, [101]);
-    assert.equal(filter.startDate, '2026-11-04T14:01:00+07:00');
-    assert.equal(filter.shippingStartDate, undefined);
+    assert.equal(filter.startDate, undefined);
+    assert.equal(filter.shippingStartDate, '2026-11-05T00:00:00+07:00');
     assert.equal(filter.status, undefined);
-    const data = [{ companyId: 101, orderId: 7, orderDate: '2026-11-04T18:00:00Z', status: 3001 }];
+    const data = [{ companyId: 101, orderId: 7, orderDate: '2026-10-04T18:00:00Z', shippingDate: '2026-11-05', status: 3001 }];
     return response({ data: { items: data, pagination: { currentPage: 1, totalPages: 1, totalCount: 1 } } });
   });
   const [row] = await client.orderOverview(101, 1, now);
@@ -144,8 +143,12 @@ test('overview uses a complete company-scoped order list by order date without s
 });
 
 test('a single unverified day suppresses the entire overview, even when other days pass', async () => {
-  for (const extra of [{ appliedCompanyIds:[101,202] },{ appliedCompanyIds:undefined },{ fromDate:'2026-10-01' },{ totalOrders:1 }]) {
-    const client = new ShipXClient(config, async url => response(daily(url, url.searchParams.get('fromDate').startsWith('2026-11-04') ? extra : {})));
+  for (const extra of [{ companyId: 202 }, { companyId: undefined }, { shippingDate: '2026-10-01' }, { status: undefined }]) {
+    const client = new ShipXClient(config, async (_url, options) => {
+      const date = JSON.parse(options.body).shippingStartDate.slice(0, 10);
+      const [order] = overviewRows(date, [2002]);
+      return response({ data: { items: [date === '2026-11-04' ? { ...order, ...extra } : order], totalCount: 1 } });
+    });
     await assert.rejects(client.orderOverview(101, 3, now));
   }
 });

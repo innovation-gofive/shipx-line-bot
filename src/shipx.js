@@ -1,6 +1,6 @@
-const { orderStatus, IN_TRANSIT_STATUS, IN_TRANSIT_LABEL } = require('./status');
+const { orderStatus, CANCEL_PENDING_STATUS, IN_TRANSIT_STATUS, IN_TRANSIT_LABEL } = require('./status');
 const { REFERENCE } = require('./intent');
-const { serviceError, failureReason } = require('./service-error');
+const { serviceError } = require('./service-error');
 const { shipxAuth } = require('./shipx-auth');
 const { orderPage } = require('./order-page');
 const { stockOverview, stockMetrics } = require('./stock-report');
@@ -11,7 +11,6 @@ const COMPANY_ENDPOINT = '/api/v1/Company/GetListCompany';
 const VARIANT_ENDPOINT = '/api/v2/Product/variant';
 const STOCK_ENDPOINT = '/api/v1/stock-analytics';
 const BARCODE_ENDPOINT = '/api/v2/Inventory/search-barcode';
-const DAILY_ENDPOINT = '/api/v2/Report/daily';
 const SALES_ENDPOINT = '/api/v2/Report/order/summary';
 const SHIPPING_ENDPOINT = '/api/v3/Order/list/order-platform';
 const SHIPPING_HISTORY_ENDPOINT = '/api/v2/Order/summaryPlatform/history';
@@ -79,9 +78,6 @@ function reportDates(days, now = new Date(), offset = 0) {
 function dayBefore(date, days = 1) {
   return new Date(Date.parse(date + 'T00:00:00Z') - days * 86400000).toISOString().slice(0, 10);
 }
-function orderCutoffRange(date) {
-  return { from: dayBefore(date) + 'T14:01:00+07:00', to: date + 'T14:00:59.999+07:00' };
-}
 function echoedDay(value) {
   if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}(?:T|$)/.test(value)) return null;
   const zoned = /(?:Z|[+-]\d{2}:\d{2})$/i.test(value);
@@ -110,43 +106,24 @@ async function mapShippingHistory(items, get) {
 function verifyDates(report, from, to) {
   if (echoedDay(report.fromDate) !== from || echoedDay(report.toDate) !== to) throw new Error('ShipX report dates not verified');
 }
-function dailySummary(date, total, statuses, cancelledOrders) {
-  if (!count(total) || !Array.isArray(statuses)) throw new Error('Invalid daily report');
-  const row = { date, total, cancelled: null, unpacked: 0, awaitingShipment: 0, attention: 0, unknown: 0, complete: 0, packed: 0, problems: 0, returns: 0, pendingStatuses: [] };
-  const seen = new Set();
-  let sum = 0;
-  for (const status of statuses) {
-    const code = status?.statusCode, n = status?.count;
-    if (!Number.isSafeInteger(code) || !count(n) || seen.has(code) || !count(sum + n) || sum + n > total) throw new Error('Invalid status breakdown');
-    seen.add(code); sum += n;
-    if (code === 3001) row.cancelled = n;
-    if ([2003, 2004, 2005, 4002].includes(code)) row.packed += n;
-    if ([3003, 3004].includes(code)) row.problems += n;
-    if ([5001, 5002].includes(code)) row.returns += n;
-    const { label, bucket } = orderStatus(code);
-    row[bucket] += n;
-    if (n && ['unpacked', 'awaitingShipment', 'attention'].includes(bucket)) row.pendingStatuses.push({ label, count: n });
-  }
-  if (cancelledOrders != null && (!count(cancelledOrders) ||
-      (row.cancelled === null ? cancelledOrders > total - sum : row.cancelled !== cancelledOrders))) {
-    throw serviceError('ShipX', DAILY_ENDPOINT, 'cancelled_count_not_verified');
-  }
-  row.cancelled = cancelledOrders ?? row.cancelled ?? (sum === total ? 0 : null);
-  const unlistedCancelled = !seen.has(3001) ? row.cancelled || 0 : 0;
-  row.complete += unlistedCancelled;
-  row.unknown += total - sum - unlistedCancelled;
-  return row;
-}
-function orderRoundSummary(date, orders) {
-  const counts = new Map(), unpackedOrders = { b2c: [], b2b: [], unknown: [] };
+function orderMonitorSummary(date, orders) {
+  const summary = { date, total: orders.length, cancelled: 0, pendingCancellation: 0, unpacked: 0, awaitingShipment: 0,
+    attention: 0, unknown: 0, complete: 0, packed: 0, problems: 0, returns: 0, followUp: { b2c: [], b2b: [], unknown: [] } };
   for (const order of orders) {
-    counts.set(order.status, (counts.get(order.status) || 0) + 1);
-    const status = orderStatus(order.status);
-    if (status.bucket !== 'unpacked') continue;
+    const code = order.status;
+    const { label, bucket } = orderStatus(code);
+    summary[bucket]++;
+    if (code === 3001) summary.cancelled++;
+    if (code === CANCEL_PENDING_STATUS) summary.pendingCancellation++;
+    if ([2003, 2004, 2005, 4002].includes(code)) summary.packed++;
+    if ([3003, 3004].includes(code)) summary.problems++;
+    if ([5001, 5002].includes(code)) summary.returns++;
+    if (bucket !== 'unpacked' && bucket !== 'unknown' && code !== CANCEL_PENDING_STATUS) continue;
     const type = order.orderType === 1 ? 'b2b' : order.orderType === 0 ? 'b2c' : 'unknown';
-    unpackedOrders[type].push({ orderNo: safeText(order.orderDocumentNo || order.orderId), stage: 'notReady', status: status.label });
+    summary.followUp[type].push({ orderNo: safeText(order.orderDocumentNo || order.orderId),
+      stage: bucket === 'unpacked' ? 'notReady' : 'unknown', status: label });
   }
-  return { ...dailySummary(date, orders.length, [...counts].map(([statusCode, count]) => ({ statusCode, count }))), cutoff: '14:00', unpackedOrders };
+  return summary;
 }
 class ShipXClient {
   constructor(config, fetcher = fetch, tokens = null) { this.config = config; this.fetcher = fetcher; this.tokens = tokens; }
@@ -307,39 +284,19 @@ class ShipXClient {
   }
   async orderOverview(companyId, days, now, offset = 0) {
     if (!isCompanyId(companyId)) throw new Error('Company scope required');
-    await ensureCompanyAccess(this,companyId);
     const dates = reportDates(days, now, offset);
     if (this.config.demo) {
-      return dates.map((date, i) => {
-        const demo = [[1003, 4], [2002, 2], [2004, 3], [3003, 1], [4002, 5], [5002, 1]].filter((_, j) => i !== 2 || j >= 4);
-        const orders = companyId === 101 ? demo.flatMap(([status, count]) => Array.from({ length: count }, (_, index) => ({
-          status, orderDocumentNo: `DEMO-${date}-${status}-${index + 1}`, orderType: index % 2,
+      return dates.map((date, index) => {
+        const counts = [[1003, 4], [2002, 2], [2004, 3], [3003, 1], [4002, 5], [5002, 1]];
+        const demo = index === 2 ? counts.slice(-2) : counts;
+        const orders = companyId === 101 ? demo.flatMap(([status, count]) => Array.from({ length: count }, (_, row) => ({
+          status, orderDocumentNo: `DEMO-${date}-${status}-${row + 1}`, orderType: row % 2,
         }))) : [];
-        return orderRoundSummary(date, orders);
+        return orderMonitorSummary(date, orders);
       });
     }
-    return Promise.all(dates.map(async date => {
-      try {
-        // Use the order list without status filters, so cancellation stays in the gross total.
-        const orders = await this.listOrdersForDate(companyId, date, 'orderDate', undefined, { dispatchRound: true });
-        return orderRoundSummary(date, orders);
-      } catch (listError) {
-        try {
-          const { from: fromDate, to: toDate } = orderCutoffRange(date);
-          const json = await this.get(DAILY_ENDPOINT, { companyIds: companyId, fromDate, toDate }, AbortSignal.timeout(12000));
-          const report = Array.isArray(json.appliedCompanyIds) ? json : json.data;
-          verifiedCompany(report, companyId);
-          // A whole-day aggregate cannot prove the customer's 14:00 order cutoff.
-          if (scanTimestamp(report.fromDate) !== Date.parse(fromDate) || scanTimestamp(report.toDate) !== Date.parse(toDate)) {
-            throw serviceError('ShipX', DAILY_ENDPOINT, 'order_cutoff_not_verified');
-          }
-          verifyDates(report, fromDate.slice(0, 10), date);
-          return { ...dailySummary(date, report.totalOrders, report.statusBreakdown, report.cancelledOrders), cutoff: '14:00' };
-        } catch (reportError) {
-          throw serviceError('ShipX', `${SHIPPING_ENDPOINT} + ${DAILY_ENDPOINT}`, `list ${failureReason(listError)} / daily ${failureReason(reportError)}`);
-        }
-      }
-    }));
+    return Promise.all(dates.map(async date =>
+      orderMonitorSummary(date, await this.ordersDueForShipping(companyId, date))));
   }
   async salesReport(companyId, days, now, offset = 0) {
     if (!isCompanyId(companyId)) throw new Error('Company scope required');
@@ -371,13 +328,7 @@ class ShipXClient {
         { orderId: 10, orderDocumentNo: 'SO011', status: 9999 },
       ].map(order => ({ orderType: 0, ...order })) : [];
     }
-    return this.listOrdersForDate(companyId, date, 'shippingDate', cancel, { orderDateFrom });
-  }
-  async listOrdersForDate(companyId, date, dateField, cancel, { dispatchRound = false, orderDateFrom } = {}) {
     await ensureCompanyAccess(this,companyId,cancel);
-    const { from, to } = dispatchRound ? orderCutoffRange(date) : { from: date + 'T00:00:00+07:00', to: date + 'T23:59:59.999+07:00' };
-    const fromTime = Date.parse(from), toTime = Date.parse(to);
-    const range = dateField === 'shippingDate' ? { shippingStartDate: from, shippingEndDate: to } : { startDate: from, endDate: to };
     const deadline = AbortSignal.timeout(14000), ids = new Set(), orders = [];
     const signal = cancel ? AbortSignal.any([deadline, cancel]) : deadline;
     let totalCount;
@@ -385,7 +336,8 @@ class ShipXClient {
     // The V3 spec omits the response schema. Require pagination metadata and verify each order.
     for (let page = 1; page <= 50; page++) {
       const json = await this.request(SHIPPING_ENDPOINT, {}, signal, {
-        companyIds: [companyId], ...range, pageNumber: page, pageSize: 100, sortBy: 'orderId', sortOrder: 'asc',
+        companyIds: [companyId], shippingStartDate: date + 'T00:00:00+07:00', shippingEndDate: date + 'T23:59:59.999+07:00',
+        pageNumber: page, pageSize: 100, sortBy: 'orderId', sortOrder: 'asc',
       });
       const { rows, hasMore, totalCount: pageTotal } = orderPage(json, page, 100);
       if (pageTotal != null) {
@@ -395,15 +347,9 @@ class ShipXClient {
       for (const order of rows) {
         if (order?.companyId !== companyId) throw error('order_company_not_verified');
         if (!isCompanyId(order.orderId) || ids.has(order.orderId)) throw error('order_identity_not_verified');
-        const orderDay = echoedDay(order[dateField]);
-        if (orderDay !== date && (!dispatchRound || orderDay !== from.slice(0, 10))) throw error('order_date_not_verified');
+        if (echoedDay(order.shippingDate) !== date) throw error('order_date_not_verified');
         if (!Number.isSafeInteger(order.status)) throw error('order_status_not_verified');
         ids.add(order.orderId);
-        if (dispatchRound) {
-          const orderedAt = scanTimestamp(order.orderDate);
-          if (!Number.isFinite(orderedAt)) throw error('order_time_not_verified');
-          if (orderedAt < fromTime || orderedAt > toTime) continue;
-        }
         if (orderDateFrom) {
           const createdDay = echoedDay(order.orderDate);
           if (!createdDay) throw error('order_date_not_verified');
@@ -597,4 +543,4 @@ function shippingSummary(date, orders) {
   else summary.packedPercent = Math.min(99.9, Math.round(summary.packed * 1000 / summary.due) / 10);
   return summary;
 }
-module.exports = { ShipXClient, SEARCH_ENDPOINT, COMPANY_ENDPOINT, VARIANT_ENDPOINT, STOCK_ENDPOINT, DAILY_ENDPOINT, SALES_ENDPOINT, SHIPPING_ENDPOINT, SHIPPING_HISTORY_ENDPOINT, ORDER_TIMELINE_ENDPOINT, isCompanyId, exactMatch, reportDates };
+module.exports = { ShipXClient, SEARCH_ENDPOINT, COMPANY_ENDPOINT, VARIANT_ENDPOINT, STOCK_ENDPOINT, SALES_ENDPOINT, SHIPPING_ENDPOINT, SHIPPING_HISTORY_ENDPOINT, ORDER_TIMELINE_ENDPOINT, isCompanyId, exactMatch, reportDates };

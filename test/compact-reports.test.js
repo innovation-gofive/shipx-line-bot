@@ -1,6 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { ShipXClient, SHIPPING_ENDPOINT, DAILY_ENDPOINT } = require('../src/shipx');
+const { ShipXClient, SHIPPING_ENDPOINT } = require('../src/shipx');
 const { Store } = require('../src/store');
 const { createApp } = require('../src/app');
 const { answerCommand } = require('../src/bot');
@@ -8,27 +8,19 @@ const { shippingFollowUpReply, overviewReply } = require('../src/replies');
 const { presentationSpec, applyPresentation } = require('../src/ai-response');
 const { shippedReportLink } = require('../src/shipping-report');
 const groupId = 'C' + '1'.repeat(32);
-const config = { shipxBaseUrl: 'https://api.example.test', shipxApiKey: 'test-key', origin: 'https://bot.example.test', adminPassword: 'long-test-password' };
+const config = { shipxBaseUrl: 'https://api.example.test', shipxApiKey: 'test-key', origin: 'https://bot.example.test', adminPassword: 'long-test-password', shippingDateIsDueDate: true };
 const now = new Date('2026-11-30T15:00:00+07:00');
 
-test('the 14:00 minute is included in the Bangkok cutoff and packing, problems and returns never overlap', async () => {
-  const fixture = [
-    ['2026-11-29T13:59:59.999+07:00', 2002], ['2026-11-29T07:00:00Z', 2002],
-    ['2026-11-29T23:59:59.999', 2004],
-    ['2026-11-30T13:59:59.999+07:00', 2002], ['2026-11-30T06:59:59.999Z', 2003],
-    ['2026-11-30T07:00:00Z', 2004], ['2026-11-30T14:01:00+07:00', 1001],
-    ['2026-11-30T09:00:00', 3001], ['2026-11-30T10:00:00+07:00', 3003],
-    ['2026-11-30T10:00:00+07:00', 3004], ['2026-11-30T10:00:00+07:00', 2005],
-    ['2026-11-30T10:00:00+07:00', 4002], ['2026-11-30T10:00:00+07:00', 5001],
-    ['2026-11-30T10:00:00+07:00', 5002], ['2026-11-30T10:00:00+07:00', 9999],
-  ];
+test('scheduled shipping monitoring keeps packing, problems and returns mutually exclusive', async () => {
+  const statuses = [2004, 2002, 2003, 2004, 3001, 3003, 3004, 2005, 4002, 5001, 5002, 9999];
   const client = new ShipXClient(config, async (url, options) => {
     assert.equal(url.pathname, SHIPPING_ENDPOINT);
     const query = JSON.parse(options.body);
-    assert.equal(query.startDate, '2026-11-29T14:01:00+07:00');
-    assert.equal(query.endDate, '2026-11-30T14:00:59.999+07:00');
+    assert.equal(query.shippingStartDate, '2026-11-30T00:00:00+07:00');
+    assert.equal(query.shippingEndDate, '2026-11-30T23:59:59.999+07:00');
     assert.equal(query.status, undefined);
-    return Response.json({ data: { data: fixture.map(([orderDate, status], index) => ({ companyId: 101, orderId: index + 1, orderDate, status })), totalCount: fixture.length } });
+    return Response.json({ data: { data: statuses.map((status, index) => ({ companyId: 101, orderId: index + 1,
+      shippingDate: '2026-11-30T23:59:00+07:00', status })), totalCount: statuses.length } });
   });
   const [day] = await client.orderOverview(101, 1, now);
   assert.equal(day.total, 12);
@@ -43,13 +35,12 @@ test('the 14:00 minute is included in the Bangkok cutoff and packing, problems a
   assert.equal(ai.view.sections[0].rows[0][0], 'ยกเลิก');
 });
 
-test('a whole-day aggregate and date-only order timestamps cannot silently replace a verified 14:00 cutoff', async () => {
+test('an order creation date alone cannot prove the scheduled shipping date', async () => {
   const client = new ShipXClient(config, async url => {
-    if (url.pathname === SHIPPING_ENDPOINT) return Response.json({ data: { data: [{ companyId: 101, orderId: 1, orderDate: '2026-11-30', status: 2002 }], totalCount: 1 } });
-    assert.equal(url.pathname, DAILY_ENDPOINT);
-    return Response.json({ data: { appliedCompanyIds: [101], fromDate: '2026-11-30T00:00:00+07:00', toDate: '2026-11-30T23:59:59.999+07:00', totalOrders: 99, statusBreakdown: [{ statusCode: 2002, count: 99 }] } });
+    assert.equal(url.pathname, SHIPPING_ENDPOINT);
+    return Response.json({ data: { data: [{ companyId: 101, orderId: 1, orderDate: '2026-11-30', status: 2002 }], totalCount: 1 } });
   });
-  await assert.rejects(client.orderOverview(101, 1, now), error => error.reason.includes('order_cutoff_not_verified'));
+  await assert.rejects(client.orderOverview(101, 1, now), { reason: 'order_date_not_verified' });
 });
 
 test('verified zero pending orders produce only the completion message, date and round', () => {

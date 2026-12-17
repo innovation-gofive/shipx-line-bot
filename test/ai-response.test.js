@@ -118,9 +118,10 @@ test('refusals, timeouts, invalid plans, non-completed responses and HTTP failur
 });
 
 test('unknown-status warning survives presentation and calculations stay exact', async () => {
-  const report=await new ShipXClient({demo:true}).shippingProgress(101);
+  const report=await new ShipXClient({demo:true}).shippingProgress(101, new Date('2026-12-17T00:15:00+07:00'));
   const reply=shippingReply(report);
   const result=applyPresentation(reply,'shipping',draft(reply,'shipping'));
+  assert.equal(result.message.contents.header.contents[1].text, '🚚 มอนิเตอร์ออเดอร์วันที่ 17/12/2026');
   assert.match(result.text,/ต้องตรวจสถานะเพิ่มเติม/);
   assert.match(result.text,/ยังตรวจสถานะไม่ได้: 1/);
   assert.match(result.text,/แพ็คแล้ว 4 จาก 8 ออเดอร์: 50%/);

@@ -5,7 +5,7 @@ const { ShipXClient, SEARCH_ENDPOINT, SHIPPING_ENDPOINT } = require('../src/ship
 const { parseCommand, interpret, createClassifier } = require('../src/intent');
 const { answerCommand } = require('../src/bot');
 const { choiceByKey } = require('../src/menus');
-const { orderTimelineReply } = require('../src/replies');
+const { orderTimelineReply, overviewReply } = require('../src/replies');
 const { timelineTimestamp } = require('../src/order-timeline');
 const { shippingIssuesLink, renderShippingReport } = require('../src/shipping-report');
 const { presentationSpec, applyPresentation } = require('../src/ai-response');
@@ -164,6 +164,29 @@ async function issuesReport() {
   });
   return client.shippingProgress(101, new Date('2026-12-02T14:30:00+07:00'));
 }
+
+test('pending cancellation uses the ShipX label in follow-up links and stays separate from cancelled orders', async () => {
+  const now = new Date('2026-12-02T13:00:00+07:00');
+  const orders = [3000, 3001, 9999].map((status, index) => ({
+    companyId: 101, orderId: index + 1, orderDocumentNo: `FOLLOW-${index + 1}`, status, orderType: 0,
+    orderDate: '2026-12-02T10:00:00+07:00', shippingDate: '2026-12-02T18:00:00+07:00',
+  }));
+  const client = new ShipXClient(config, async url => {
+    assert.equal(url.pathname, SHIPPING_ENDPOINT);
+    return Response.json({ data: { data: orders, hasMore: false } });
+  });
+  const followUp = await client.shippingFollowUp(101, now);
+  const html = renderShippingReport({ companyName: 'ABC', day: '2026-12-02', time: '13:00', orders: followUp });
+  assert.match(html, /FOLLOW-1<\/td><td>รอยืนยันการยกเลิก/);
+  assert.match(html, /FOLLOW-3<\/td><td>ยังระบุความหมายของสถานะนี้ไม่ได้/);
+  assert.doesNotMatch(html, /FOLLOW-2/);
+
+  const [round] = await client.orderOverview(101, 1, now);
+  assert.equal(round.cancelled, 1);
+  assert.equal(round.packed, 0);
+  assert.equal(round.unknown, 1);
+  assert.match(overviewReply([round]).text, /รอยืนยันการยกเลิก.*1/);
+});
 
 test('follow-up links include every verified issue beyond the five-row preview and survive AI presentation', async t => {
   const { store } = setup(t), report = await issuesReport();

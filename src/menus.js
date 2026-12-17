@@ -1,13 +1,14 @@
 const { card } = require('./replies');
 const { permittedCapabilities } = require('./capabilities');
 const { TIMELINE_MAX_PAGES } = require('./order-timeline');
+const packingToday = 'วันนี้ต้องส่งกี่ออเดอร์ แพ็คแล้วเท่าไหร่';
 const choices = [
   { key: 'orders', label: 'มอนิเตอร์ออเดอร์', command: 'มอนิเตอร์ออเดอร์', permission: 'report_enabled' },
-  { key: 'orders_today', label: 'มอนิเตอร์ออเดอร์วันนี้', command: 'มอนิเตอร์ออเดอร์วันนี้', permission: 'report_enabled' },
+  { key: 'orders_today', label: 'มอนิเตอร์ออเดอร์วันนี้', command: packingToday, permission: 'report_enabled' },
   { key: 'stock', label: 'ภาพรวมสต็อก', command: 'ภาพรวมสต็อก', permission: 'stock_enabled' },
   { key: 'delivery', label: 'รายงานการจัดส่ง', command: 'รายงานการจัดส่งวันนี้', permission: 'report_enabled' },
   { key: 'reorder', label: 'สินค้าใกล้หมด', command: 'สต็อกไหนถึงจุด reorder', permission: 'stock_enabled' },
-  { key: 'packing', label: 'ความคืบหน้าแพ็ค', command: 'วันนี้ต้องส่งกี่ออเดอร์ แพ็คแล้วเท่าไหร่', permission: 'report_enabled' },
+  { key: 'packing', label: 'ความคืบหน้าแพ็ค', command: packingToday, permission: 'report_enabled' },
   { key: 'help', label: 'ตัวอย่างคำถาม', command: 'help', permission: null },
   { key: 'order_help', label: 'วิธีเช็กออเดอร์', command: 'วิธีเช็กออเดอร์', permission: 'order_enabled' },
 ];
@@ -81,7 +82,7 @@ function relatedChoices(type) {
 }
 
 const quickChoices = [
-  { key: 'orders_today', label: '📦 Order', displayText: 'ขอดูมอนิเตอร์ออเดอร์ของวันนี้' },
+  { key: 'orders_today', label: '📦 Order', displayText: 'ขอดูมอนิเตอร์ออเดอร์ตามวันกำหนดส่งวันนี้' },
   { key: 'stock', label: '📊 Stock', displayText: 'ขอดูมอนิเตอร์สต็อกตอนนี้' },
   { key: 'delivery', label: '🚚 Report', displayText: 'ขอดูรายงานการจัดส่งวันนี้' },
   { key: 'help', label: '💡 Help', displayText: 'ขอดูตัวอย่างคำถามสำหรับใช้งาน Shiny' },

@@ -158,11 +158,11 @@ test('Help teaches only permitted questions and every example is understood with
   }
 });
 
-test('Order, Stock, Report and Help dispatch to today, current stock, daily shipping and examples for the mapped company', async t => {
+test('Order opens the scheduled shipping monitor and other Quick Replies open their mapped-company features', async t => {
   const { store, ask } = setup(t), demo = new ShipXClient({ demo: true }), calls = [];
   const menu = actions(await ask(''));
   const shipx = {
-    orderOverview: async (id, days, now, offset) => { calls.push(['📦 Order', id, days, offset]); return demo.orderOverview(id, days, now, offset); },
+    shippingProgress: async (id, now, offset, options) => { calls.push(['📦 Order', id, offset, options.allDue]); return demo.shippingProgress(id, now, offset, options); },
     stockOverview: async id => { calls.push(['📊 Stock', id]); return demo.stockOverview(id); },
     dailyShippedOrders: async (id, now, signal, offset) => { calls.push(['🚚 Report', id, offset]); return demo.dailyShippedOrders(id, now, signal, offset); },
   };
@@ -170,7 +170,8 @@ test('Order, Stock, Report and Help dispatch to today, current stock, daily ship
     const selection = choiceByKey(store.botAction(action.data, groupId));
     const reply = await answerCommand({ store, groupId, text: selection.command, shipx });
     assert.equal(reply.message.quickReply, undefined);
+    if (action.label === '📦 Order') assert.match(reply.message.contents.header.contents[1].text, /^🚚 มอนิเตอร์ออเดอร์วันที่ \d{2}\/\d{2}\/\d{4}$/u);
     if (action.label === '💡 Help') assert.match(reply.text, /ตัวอย่างคำถาม/);
   }
-  assert.deepEqual(calls, [['📦 Order', 101, 1, 0], ['📊 Stock', 101], ['🚚 Report', 101, 0]]);
+  assert.deepEqual(calls, [['📦 Order', 101, 0, false], ['📊 Stock', 101], ['🚚 Report', 101, 0]]);
 });

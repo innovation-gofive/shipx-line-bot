@@ -16,6 +16,7 @@ function renderShippingReport({ companyName, day, time, orders }) {
   const issuesOnly = orders.kind === 'issues';
   const unpackedOnly = issuesOnly && orders.filter === 'unpacked';
   const orderRound = issuesOnly && orders.basis === 'order_cutoff';
+  const orderMonitor = issuesOnly && orders.basis === 'shipping_date';
   const roundWindow = orders.cutoffMinuteInclusive ? 'ตั้งแต่ 14:01 น. ของวันก่อนหน้า ถึงจบนาที 14:00 น. ของรอบนี้' :
     'ตั้งแต่ 14:00 น. ของวันก่อนหน้า ถึงก่อน 14:00 น. ของรอบนี้';
   const orderDateFrom = orders.orderDateFrom;
@@ -27,7 +28,7 @@ function renderShippingReport({ companyName, day, time, orders }) {
       <h2>${section.label}<span>${number.format(section.count)} ออเดอร์</span></h2>
       ${section.stages.filter(stage => stage.orders.length).map(stage => `
         <div class="order-stage">
-          <h3>${unpackedOnly && stage.key === 'notReady' ? 'ยังแพ็คไม่เสร็จ' : stage.name} <span>${number.format(stage.orders.length)}</span></h3>
+          <h3>${stage.key === 'notReady' && (unpackedOnly || orderMonitor) ? 'ยังแพ็คไม่เสร็จ' : stage.name} <span>${number.format(stage.orders.length)}</span></h3>
           <table aria-label="${section.label} ${stage.name}">
             <thead><tr><th scope="col">เลขออเดอร์</th><th scope="col">สถานะใน ShipX</th></tr></thead>
             <tbody>${stage.orders.map(order => `<tr><td>${escape(order.orderNo)}</td><td>${escape(order.status)}</td></tr>`).join('')}</tbody>
@@ -37,7 +38,7 @@ function renderShippingReport({ companyName, day, time, orders }) {
   return `<header class="report-header">
     <h1>${unpackedOnly ? 'ออเดอร์ที่ยังแพ็คไม่เสร็จ' : issuesOnly ? 'ออเดอร์ที่ต้องติดตาม' : 'ออเดอร์ที่ยังไม่ได้จัดส่ง'}</h1>
     <p class="company">${escape(companyName)}</p>
-    <p class="report-time">${orderRound ? 'รอบจัดส่ง' : 'กำหนดส่ง'} ${escape(day.split('-').reverse().join('/'))} · ${orderRound ? 'ข้อมูล ณ' : 'รอบ'} ${escape(time)} น. (เวลาไทย)</p>
+    <p class="report-time">${orderRound ? 'รอบจัดส่ง' : 'กำหนดส่ง'} ${escape(day.split('-').reverse().join('/'))} · ${orderRound || orderMonitor ? 'ข้อมูล ณ' : 'รอบ'} ${escape(time)} น. (เวลาไทย)</p>
     ${orderRound ? `<p class="report-time">นับเวลาสั่งซื้อ${roundWindow} · สถานะ ณ เวลาที่สร้างรายงาน</p>` : ''}
     ${orderDateFrom ? `<p class="report-time">ช่วงวันที่สั่ง ${escape(orderDateFrom.split('-').reverse().join('/'))}–${escape(day.split('-').reverse().join('/'))}</p>` : ''}
     <p class="report-total"><strong>${number.format(total)}</strong> ออเดอร์</p>
@@ -100,14 +101,16 @@ function shippingIssuesLink(store, group, report, time, origin, now = Date.now()
       Object.values(items).reduce((sum, rows) => sum + rows.length, 0) !== expected) return undefined;
   const link = new URL('/shipping-orders', origin);
   link.hash = store.saveShippingReport(group, report.date, time, { kind: 'issues', source, ...(unpackedOnly ? { filter } : {}),
-    ...(report.basis === 'order_cutoff' ? { basis: 'order_cutoff', cutoffMinuteInclusive: true } : {}),
+    ...(report.basis === 'shipping_date' ? { basis: report.basis } : {}),
     ...(report.orderDateFrom ? { orderDateFrom: report.orderDateFrom } : {}), items }, now);
   return link.href;
 }
 
 function orderMonitorLink(store, group, day, time, origin, now = Date.now()) {
-  return shippingIssuesLink(store, group, { date: day.date, toPack: day.unpacked, unknown: 0, followUp: day.unpackedOrders,
-    basis: 'order_cutoff' }, time, origin, now, 'reply', 'unpacked');
+  const toReview = day.unknown + (day.pendingCancellation ?? 0);
+  const url = shippingIssuesLink(store, group, { date: day.date, toPack: day.unpacked, unknown: toReview,
+    followUp: day.followUp, basis: 'shipping_date' }, time, origin, now);
+  return { date: day.date, count: day.unpacked + toReview, toReview, url };
 }
 
 function shippingReportPage(preview) {
