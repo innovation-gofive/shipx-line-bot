@@ -121,13 +121,16 @@ test('unknown-status warning survives presentation and calculations stay exact',
   const report=await new ShipXClient({demo:true}).shippingProgress(101, new Date('2026-12-17T00:15:00+07:00'));
   const reply=shippingReply(report);
   const result=applyPresentation(reply,'shipping',draft(reply,'shipping'));
-  assert.equal(result.message.contents.header.contents[1].text, '🚚 มอนิเตอร์ออเดอร์วันที่ 17/12/2026');
+  assert.equal(result.message.contents.header.contents[1].text, 'มอนิเตอร์ออเดอร์');
+  assert.equal(result.message.contents.header.contents[2].contents[1].text, 'วันที่ 17/12/2026');
   assert.match(result.text,/ต้องตรวจสถานะเพิ่มเติม/);
   assert.match(result.text,/ยังตรวจสถานะไม่ได้: 1/);
   assert.match(result.text,/แพ็คแล้ว 4 จาก 8 ออเดอร์: 50%/);
   assert.match(result.text,/ออเดอร์ตามกำหนดส่งทั้งหมด: 10/);
   assert.match(result.text,/ยังแพ็คไม่เสร็จ: 3/);
-  assert.equal(result.message.contents.body.contents[2].contents[0].contents[0].text, 'ยังแพ็คไม่เสร็จ');
+  const rows = result.message.contents.body.contents[2].contents.filter(node => node.type === 'box');
+  assert.deepEqual(rows.slice(0, 2).map(row => row.contents.slice(1).map(node => node.text)),
+    [['ยังแพ็กไม่เสร็จ', '3'], ['ต้องตรวจสถานะเพิ่ม', '1']]);
 });
 
 test('worker runs AI command -> scoped API -> AI presentation -> LINE, and leaves no private AI payload', async t => {

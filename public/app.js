@@ -189,15 +189,27 @@ function bind() {
   });
 }
 function flexTone(color) {
+  const monitorTone = { '#FFDA54':'gold', '#066436':'green', '#0754D6':'blue', '#CB4900':'orange', '#E7F6EF':'green' }[color];
+  if (monitorTone) return monitorTone;
   return ({ '#F3E8FF':'purple', '#9333EA':'purple', '#FEF08A':'yellow', '#854D0E':'yellow', '#D1FAE5':'green', '#059669':'green', '#FFE4E6':'red', '#E11D48':'red', '#FFEDD5':'orange', '#EA580C':'orange', '#0B62BE':'blue', '#172C49':'navy', '#FFD36C':'gold', '#D6E2F2':'mist', '#FFF1CF':'cream', '#9C650C':'amber', '#FFF5E6':'cream', '#EAF4FF':'sky', '#F5F7FB':'surface', '#FFFFFF':'white' })[color] || 'neutral';
 }
 function flexNode(node) {
   if (!node) return '';
+  if (node.type === 'separator') return '<hr class="flex-separator">';
+  if (node.type === 'box' && node.backgroundColor === '#E5E9F0') {
+    const fill = node.contents.find(part => part.backgroundColor);
+    const value = Number.isInteger(fill?.flex) ? fill.flex : 0;
+    return `<progress class="packing-bar" max="1000" value="${value}"></progress>`;
+  }
+  if (node.type === 'box' && node.action?.type === 'uri' && /^https?:\/\//.test(node.action.uri)) {
+    return `<a class="flex-action monitor-link" href="${esc(node.action.uri)}" target="_blank" rel="noopener noreferrer">${esc(node.contents[0].text)}</a>`;
+  }
   if (node.type === 'text') return `<span class="flex-text flex-${/^(xs|xxs|sm|md|lg|xl|xxl)$/.test(node.size) ? node.size : 'sm'} ${node.weight === 'bold' ? 'flex-bold' : ''} ${Number.isInteger(node.flex)&&node.flex>=0&&node.flex<=9?'grow-'+node.flex:''} color-${flexTone(node.color)}">${esc(node.text)}</span>`;
   if (node.type === 'box') return `<div class="flex-box flex-${node.layout === 'horizontal' ? 'horizontal' : 'vertical'} tone-${flexTone(node.backgroundColor)}">${(node.contents || []).map(flexNode).join('')}</div>`;
   if (node.type === 'image') {
     try { const url = new URL(node.url); if (!['https:', 'http:'].includes(url.protocol)) return ''; }
     catch { return ''; }
+    if (node.position === 'absolute') return '';
     return `<img class="flex-image" src="${esc(node.url)}" alt="">`;
   }
   if (node.type === 'button') {
@@ -210,7 +222,8 @@ function renderCardPreview() {
   const target = document.getElementById('card-preview');
   if (!target) return;
   const bubble = state.testMessage?.contents;
-  target.innerHTML = bubble?.type === 'bubble' ? `<div class="flex-preview"><div class="flex-header">${flexNode(bubble.header)}</div><div class="flex-body">${flexNode(bubble.body)}</div><div class="flex-footer">${flexNode(bubble.footer)}</div></div>` : '';
+  const monitor = bubble?.header?.background?.type === 'linearGradient';
+  target.innerHTML = bubble?.type === 'bubble' ? `<div class="flex-preview${monitor ? ' packing-preview' : ''}"><div class="flex-header">${flexNode(bubble.header)}</div><div class="flex-body">${flexNode(bubble.body)}</div><div class="flex-footer">${flexNode(bubble.footer)}</div></div>` : '';
   target.querySelectorAll('[data-flex-action]').forEach(button => button.addEventListener('click', async () => {
     const groupId = state.testGroup;
     button.disabled = true;

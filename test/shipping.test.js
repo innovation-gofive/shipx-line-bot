@@ -57,16 +57,60 @@ test('packing progress shows complete only after every order due has been packed
   assert.match(complete.text, /ยังแพ็คไม่เสร็จ: 0/);
   assert.match(complete.text, /แพ็คแล้ว \/ รอส่ง: 1/);
   assert.match(complete.text, /ส่งออกจากคลังแล้ว: 10/);
+  assert.match(JSON.stringify(complete.message), /แพ็กครบแล้ว รอส่ง 1 ออเดอร์/);
+  assert.doesNotMatch(JSON.stringify(complete.message), /ส่งออกจากคลังครบแล้ว/);
 
   client.ordersDueForShipping = async () => Array.from({ length: 2000 }, (_, i) => row(i + 1, i === 0 ? 2002 : 2005));
   const incomplete = shippingReply(await client.shippingProgress(101, now));
   assert.match(incomplete.text, /แพ็คแล้ว 1,999 จาก 2,000 ออเดอร์: 99\.9%/);
   assert.match(incomplete.text, /ยังแพ็คไม่เสร็จ: 1/);
+  assert.deepEqual(incomplete.message.contents.body.contents[1].contents.map(part => part.flex), [999, 1]);
 
   client.ordersDueForShipping = async () => [row(1, 3001), row(2, 5002)];
   const empty = shippingReply(await client.shippingProgress(101, now));
   assert.match(empty.text, /ไม่มีออเดอร์ต้องแพ็ค/);
   assert.doesNotMatch(empty.text, /100%/);
+  assert.match(JSON.stringify(empty.message), /ไม่มีออเดอร์ต้องแพ็ก/);
+  assert.doesNotMatch(JSON.stringify(empty.message), /100%|ส่งออกจากคลังครบแล้ว|NaN/);
+});
+
+test('Order monitor renders the branded progress bar and only links a reconciled pending count', async t => {
+  const { existsSync } = require('node:fs');
+  const { join } = require('node:path');
+  const { store } = setup(t);
+  const client = new ShipXClient({ ...config, origin: 'https://bot.example.test' });
+  const ask = () => answerCommand({ store, shipx: client, groupId, text: 'ความคืบหน้าแพ็ค' });
+  let pending = 12, waiting = 8;
+  client.ordersDueForShipping = async () => Array.from({ length: 356 }, (_, i) =>
+    row(i + 1, i < pending ? 2002 : i < pending + waiting ? 2004 : i < 346 ? 2005 : 3001));
+  const check = (reply, percent, color) => {
+    const { header, body, footer } = reply.message.contents;
+    assert.equal(header.background.type, 'linearGradient');
+    assert.equal(header.contents[0].contents[1].text, store.group(groupId).company_name);
+    assert.equal(footer.contents.at(-1).text, store.group(groupId).company_name + ' x APF');
+    assert.equal(footer.contents[0].contents.filter(item => item.action.type === 'postback').length, 3);
+    assert.equal(body.contents[0].contents[1].contents[0].contents[0].text, percent + '%');
+    assert.equal(body.contents[1].contents[0].backgroundColor, color);
+    const payload = JSON.stringify(reply.message.contents);
+    assert.doesNotMatch(payload, /วันกำหนดส่งตามเวลาไทย|shiny-profile|SECRET/);
+    assert(Buffer.byteLength(payload) < 12000);
+    const icons = payload.match(/https:\/\/bot\.example\.test\/assets\/monitor\/[a-z]+\.png/g);
+    assert(icons.length >= 8);
+    for (const url of icons) assert(existsSync(join(__dirname, '..', 'public', new URL(url).pathname)));
+    return body.contents.filter(part => part.action?.type === 'uri');
+  };
+  const partial = await ask();
+  const [link] = check(partial, 96.5, '#086AF6');
+  assert.equal(link.contents[0].text, 'ดู 12 ออเดอร์ที่ยังแพ็กไม่เสร็จ ›');
+  assert.match(JSON.stringify(partial.message), /334 จาก 346 ออเดอร์/);
+  pending = waiting = 0;
+  const done = await ask();
+  assert.deepEqual(check(done, 100, '#08B453'), []);
+  assert.match(JSON.stringify(done.message), /ส่งออกจากคลังครบแล้ว/);
+  pending = 346;
+  const unstarted = await ask();
+  assert.equal(check(unstarted, 0, undefined).length, 1);
+  assert.doesNotMatch(JSON.stringify(unstarted.message), /แพ็กครบแล้ว/);
 });
 
 test('shipping totals fail closed on wrong/missing owner, wrong date, malformed/duplicate rows or incomplete pagination', async () => {

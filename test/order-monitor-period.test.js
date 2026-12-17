@@ -87,13 +87,14 @@ test('the monitor button and the scheduled shipping monitor Quick Reply both def
   assert.match(quick.displayText, /วันนี้/);
   const quickChoice = choiceByKey(store.botAction(quick.data, groupId));
   const schedule = await ask(quickChoice.command);
-  assert.equal(schedule.message.contents.header.contents[1].text, '🚚 มอนิเตอร์ออเดอร์วันที่ 08/12/2026');
+  const monitorDate = reply => reply.message.contents.header.contents[2].contents[1].text;
+  assert.equal(monitorDate(schedule), 'วันที่ 08/12/2026');
   assert.deepEqual(requested, [dates[0]]);
   requested.length = 0;
   const yesterday = await ask('ขอดูความคืบหน้าแพ็คเมื่อวาน');
   const selected = await ask('ขอดูมอนิเตอร์ออเดอร์ตามวันกำหนดส่งวันที่ 17/12/2569');
-  assert.equal(yesterday.message.contents.header.contents[1].text, '🚚 มอนิเตอร์ออเดอร์วันที่ 07/12/2026');
-  assert.equal(selected.message.contents.header.contents[1].text, '🚚 มอนิเตอร์ออเดอร์วันที่ 17/12/2026');
+  assert.equal(monitorDate(yesterday), 'วันที่ 07/12/2026');
+  assert.equal(monitorDate(selected), 'วันที่ 17/12/2026');
   assert.deepEqual(requested, [dates[1], '2026-12-17']);
 });
 

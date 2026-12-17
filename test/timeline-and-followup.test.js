@@ -226,7 +226,8 @@ test('packing progress links contain exactly the unpacked total after AI layout,
     shipx: { config, shippingProgress: async companyId => { assert.equal(companyId, 101); calls++; return report; } },
     present: async (card, { type }) => ({ reply: generated(card, type), outcome: 'generated' }) });
   const link = reply.message.contents.body.contents.find(component => component.action?.type === 'uri');
-  assert.match(link.text, /ยังแพ็คไม่เสร็จ \(13\)/);
+  assert.equal(link.contents[0].text, 'ดู 13 ออเดอร์ที่ยังแพ็กไม่เสร็จ ›');
+  assert.equal(link.backgroundColor, '#064ECB');
   assert.equal(calls, 1);
   const token = new URL(link.action.uri).hash.slice(1), snapshot = store.shippingReport(token);
   const rows = Object.values(snapshot.orders.items).flat();

@@ -10,8 +10,11 @@ const groupId = 'C' + '1'.repeat(32);
 const config = { origin: 'https://bot.example.test', shippingDateIsDueDate: true };
 function setup(t) { const store = new Store(':memory:'); store.seedDemo(); t.after(() => store.close()); return store; }
 function check(message, company) {
-  assert.equal(message.type, 'flex'); assert.equal(message.contents.header.contents[2].text, company);
-  assert.equal(message.contents.header.contents[2].weight, 'bold'); assert(message.altText.startsWith(company + ' · '));
+  assert.equal(message.type, 'flex');
+  const header = message.contents.header.contents;
+  const name = header[0].layout === 'horizontal' ? header[0].contents[1] : header[2];
+  assert.equal(name.text, company);
+  assert.equal(name.weight, 'bold'); assert(message.altText.startsWith(company + ' · '));
   assert.equal(message.contents.footer.contents.at(-1).text, `${company} x APF`);
 }
 

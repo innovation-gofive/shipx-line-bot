@@ -25,7 +25,7 @@ const pair = ([label, value, highlight, style = {}], emphasis) => style.orderLin
 });
 
 function card(title, subtitle, sections, note, altDetail = subtitle, metric, footerLabel = 'Shiny × ShipX', theme = {}) {
-  const lines = [title, subtitle];
+  const lines = [title, subtitle].filter(Boolean);
   if (metric) lines.push(`${metric.label}: ${metric.value}`);
   const cards = sections.map(({ heading, rows, detail, emphasis }) => {
     if (heading) lines.push(heading);
@@ -42,7 +42,7 @@ function card(title, subtitle, sections, note, altDetail = subtitle, metric, foo
     text: lines.join('\n'),
     message: {
       type: 'flex', altText: `${title} · ${altDetail}`.slice(0, 350).toWellFormed(),
-      contents: {
+      contents: theme.monitor ? packingMonitor(theme.monitor, footerLabel) : {
         type: 'bubble', size: 'mega',
         header: box([text('SHINY  ×  SHIPX', {size:'xxs',weight:'bold',color:theme.color || '#FFD36C'}),
           ...(theme.logo ? [box([
@@ -71,8 +71,12 @@ function addCompanyHeader(reply, companyName) {
   const footerLabel = `${company} x APF`;
   const stamp = bubble => {
     if (bubble?.type !== 'bubble' || !bubble.header?.contents) return;
-    // Replace the generic tagline while preserving the title and status colours.
-    bubble.header.contents[2] = text(company, { weight: 'bold', size: 'sm', color: bubble.header.contents[0]?.color || '#FFFFFF' });
+    if (reply.view?.theme.monitor) {
+      bubble.header.contents[0].contents[1].text = company;
+    } else {
+      // Replace the generic tagline while preserving the title and status colours.
+      bubble.header.contents[2] = text(company, { weight: 'bold', size: 'sm', color: bubble.header.contents[0]?.color || '#FFFFFF' });
+    }
     const branding = bubble.footer?.contents?.at(-1);
     if (branding?.type === 'text') branding.text = footerLabel;
   };
@@ -148,8 +152,16 @@ function orderTimelineReply(result, companyName, page = 0) {
 }
 
 // Add after AI presentation, which reconstructs a card from verified sections.
-function addShippingIssuesLink(reply, url, label = 'ดูออเดอร์ที่ต้องติดตามทั้งหมด ›') {
-  if (url) reply.message.contents.body.contents.push(text(label, {
+function addShippingIssuesLink(reply, url) {
+  const monitor = reply.view?.theme.monitor;
+  if (monitor) {
+    if (monitor.toPack && url) reply.message.contents.body.contents.push(box([
+      text(`ดู ${fmt(monitor.toPack)} ออเดอร์ที่ยังแพ็กไม่เสร็จ ›`, { color: '#FFFFFF', align: 'center', weight: 'bold' }),
+    ], { backgroundColor: '#064ECB', paddingAll: '12px', cornerRadius: '10px', margin: 'lg',
+      action: { type: 'uri', label: 'ดูออเดอร์ที่ยังแพ็กไม่เสร็จ', uri: url } }));
+    return reply;
+  }
+  if (url) reply.message.contents.body.contents.push(text('ดูออเดอร์ที่ต้องติดตามทั้งหมด ›', {
     size: 'xs', color: accent, align: 'center', margin: 'sm',
     action: { type: 'uri', label: 'ดูออเดอร์ทั้งหมด', uri: url },
   }));
@@ -254,7 +266,78 @@ function salesReply(report) {
   ] }], 'ตัวเลขรวมตามรายงาน ShipX ของบริษัทที่ผูกกับกลุ่ม'), { revenue: money.format(report.totalRevenue), orders: fmt(report.totalOrders) });
 }
 
-function shippingReply(report, issuesOnly = false, notificationTime = null) {
+function packingMonitor(report, footerLabel) {
+  const { assetBase, due, packed, packedPercent, toPack, readyToShip, shipped, cancelled, returns, unknown, scheduled } = report;
+  const complete = due > 0 && packed === due;
+  const gold = '#FFDA54', green = '#066436', blue = '#0754D6';
+  const image = (name, size, fallback) => assetBase
+    ? { type: 'image', url: new URL(`/assets/monitor/${name}.png`, assetBase).href, size, aspectRatio: '1:1', flex: 0, gravity: 'center' }
+    : text(fallback, { flex: 0, gravity: 'center', color: name === 'calendar' ? gold : ink });
+  const header = box([
+    box([
+      text('SHINY × SHIPX', { weight: 'bold', size: 'xs', color: gold, flex: 0, wrap: false }),
+      text('ยังไม่ระบุชื่อบริษัท', { weight: 'bold', size: 'xs', color: '#FFFFFF', align: 'end', flex: 1 }),
+    ], { layout: 'horizontal', spacing: 'md' }),
+    text('มอนิเตอร์ออเดอร์', { size: 'xl', color: '#FFFFFF', weight: 'bold' }),
+    box([image('calendar', '18px', '📅'),
+      text(`วันที่ ${dateLabel(report.date)}`, { size: 'md', color: gold, weight: 'bold', flex: 1 }),
+    ], { layout: 'horizontal' }),
+    ...(assetBase ? [{ ...image('waves', '105px'), aspectRatio: '2:1', position: 'absolute', offsetEnd: '0px', offsetBottom: '0px' }] : []),
+  ], { paddingAll: '18px', spacing: 'xs', backgroundColor: '#061E41',
+    background: { type: 'linearGradient', angle: '105deg', startColor: '#041A39', endColor: '#06479E' } });
+
+  const body = [];
+  if (due) {
+    body.push(box([
+      image(complete ? 'complete' : 'packing', '38px', complete ? '✅' : '📦'),
+      box([
+        box([
+          text(`${fmt(packedPercent)}%`, { size: 'xxl', weight: 'bold', color: complete ? green : blue, flex: 0, wrap: false }),
+          text(complete ? 'แพ็กครบแล้ว' : 'กำลังแพ็ก', { size: 'lg', weight: 'bold', color: complete ? green : ink, gravity: 'center', flex: 1, adjustMode: 'shrink-to-fit' }),
+        ], { layout: 'horizontal' }),
+        text(`${fmt(packed)} จาก ${fmt(due)} ออเดอร์`, { color: muted, weight: 'bold' }),
+      ], { flex: 1, spacing: 'none' }),
+    ], { layout: 'horizontal' }));
+    // Integer flex weights preserve tenths of a percent without rounding an unfinished run to 100%.
+    const filled = Math.round(packedPercent * 10);
+    body.push(box([
+      ...(filled ? [box([], { flex: filled, height: '10px', cornerRadius: '5px', backgroundColor: complete ? '#08B453' : '#086AF6' })] : []),
+      ...(filled < 1000 ? [box([], { flex: 1000 - filled, height: '10px' })] : []),
+    ], { layout: 'horizontal', spacing: 'none', margin: 'lg', height: '10px', cornerRadius: '5px', backgroundColor: '#E5E9F0' }));
+  } else {
+    body.push(text('ไม่มีออเดอร์ต้องแพ็ก', { weight: 'bold', size: 'lg', align: 'center' }));
+  }
+
+  const rows = [
+    ['pending', '📦', 'ยังแพ็กไม่เสร็จ', toPack, toPack ? '#CB4900' : ink],
+    ...(unknown ? [['review', '⚠️', 'ต้องตรวจสถานะเพิ่ม', unknown, warning]] : []),
+    ['ready', '📦', 'แพ็กแล้ว รอส่ง', readyToShip],
+    ['shipped', '🚚', 'ส่งออกจากคลังแล้ว', shipped],
+    ['cancelled', '❌', 'ยกเลิก', cancelled],
+    ...(returns ? [['returns', '↩️', 'อยู่ระหว่างคืน / คืนแล้ว', returns]] : []),
+    ['total', '📋', 'ออเดอร์ทั้งหมด', scheduled],
+  ];
+  body.push(box(rows.flatMap(([name, fallback, label, count, color = ink], i) => [
+    ...(i ? [{ type: 'separator', color: '#DFE5ED' }] : []),
+    box([image(name, '21px', fallback),
+      text(label, { weight: 'bold', flex: 1, gravity: 'center' }),
+      text(fmt(count), { weight: 'bold', size: 'md', flex: 0, align: 'end', color, gravity: 'center' }),
+    ], { layout: 'horizontal', paddingTop: '8px', paddingBottom: '8px' }),
+  ]), { spacing: 'none', margin: 'md' }));
+  if (complete) {
+    body.push(box([text(shipped === due ? '✓  ส่งออกจากคลังครบแล้ว' : `✓  แพ็กครบแล้ว รอส่ง ${fmt(readyToShip)} ออเดอร์`,
+      { color: green, weight: 'bold', align: 'center' })],
+    { backgroundColor: '#E7F6EF', paddingAll: '12px', cornerRadius: '10px', margin: 'lg' }));
+  }
+  return {
+    type: 'bubble', size: 'mega', header,
+    body: box(body, { backgroundColor: '#FFFFFF', paddingAll: '16px', paddingBottom: '4px' }),
+    footer: box([text(footerLabel, { align: 'center', color: muted, size: 'xs', weight: 'bold' })],
+      { backgroundColor: '#FFFFFF', paddingAll: '14px', spacing: 'md' }),
+  };
+}
+
+function shippingReply(report, issuesOnly = false, notificationTime = null, assetBase) {
   const sections = issuesOnly ? [{ rows: [
     ['ยังแพ็คไม่เสร็จ', fmt(report.toPack), true],
     ...(report.unknown ? [['ต้องตรวจสถานะเพิ่ม', fmt(report.unknown), true]] : []),
@@ -277,7 +360,7 @@ function shippingReply(report, issuesOnly = false, notificationTime = null) {
   }
   const selectedDate = dateLabel(report.date);
   const title = issuesOnly ? '⚠️ ออเดอร์ที่ต้องติดตาม' : `🚚 มอนิเตอร์ออเดอร์วันที่ ${selectedDate}`;
-  const subtitle = issuesOnly ? `กำหนดส่ง ${selectedDate} · ${notificationTime ? `แจ้งเตือนรอบ ${notificationTime} น.` : 'เวลาไทย'}` : 'วันกำหนดส่งตามเวลาไทย';
+  const subtitle = issuesOnly ? `กำหนดส่ง ${selectedDate} · ${notificationTime ? `แจ้งเตือนรอบ ${notificationTime} น.` : 'เวลาไทย'}` : null;
   const note = issuesOnly ? 'กรุณาตรวจสอบออเดอร์ที่ยังแพ็คไม่เสร็จก่อนส่งค่ะ' : [
     ...(report.orderDateFrom ? [`ช่วงวันที่สั่ง ${dateLabel(report.orderDateFrom)}–${selectedDate}`] : []),
     'ยอดที่ต้องแพ็คหักออเดอร์ยกเลิกและคืนสินค้าแล้ว',
@@ -287,9 +370,14 @@ function shippingReply(report, issuesOnly = false, notificationTime = null) {
     value: `${fmt(report.packedPercent)}%`,
     warning: report.packed < report.due,
   } : { label: 'ตามกำหนดส่งที่เลือก', value: 'ไม่มีออเดอร์ต้องแพ็ค' };
+  // Only aggregate fields belong in the layout, never the order lists or detail link.
+  const { date, due, packed, packedPercent, toPack, readyToShip, shipped, cancelled, returns, unknown, scheduled } = report;
+  const theme = issuesOnly ? {} : { monitor: { date, due, packed, packedPercent, toPack, readyToShip, shipped, cancelled, returns, unknown, scheduled,
+    assetBase: assetBase?.startsWith('https://') ? assetBase : undefined } };
   const reply = withVariables(card(title, subtitle, sections, note,
     `ต้องส่ง ${fmt(report.due)} · แพ็คแล้ว ${fmt(report.packed)} · ยังไม่เสร็จ ${fmt(report.toPack)}`,
-    issuesOnly ? { label: 'ออเดอร์ที่ควรติดตามก่อนส่ง', value: `${fmt(report.toPack + report.unknown)} ออเดอร์`, warning: report.toPack + report.unknown > 0 } : packingMetric), {
+    issuesOnly ? { label: 'ออเดอร์ที่ควรติดตามก่อนส่ง', value: `${fmt(report.toPack + report.unknown)} ออเดอร์`, warning: report.toPack + report.unknown > 0 } : packingMetric,
+    undefined, theme), {
     scheduled: fmt(report.scheduled), due: fmt(report.due),
     packed: fmt(report.packed), toPack: fmt(report.toPack), unknown: fmt(report.unknown),
   });

@@ -170,7 +170,11 @@ test('Order opens the scheduled shipping monitor and other Quick Replies open th
     const selection = choiceByKey(store.botAction(action.data, groupId));
     const reply = await answerCommand({ store, groupId, text: selection.command, shipx });
     assert.equal(reply.message.quickReply, undefined);
-    if (action.label === '📦 Order') assert.match(reply.message.contents.header.contents[1].text, /^🚚 มอนิเตอร์ออเดอร์วันที่ \d{2}\/\d{2}\/\d{4}$/u);
+    if (action.label === '📦 Order') {
+      const header = reply.message.contents.header.contents;
+      assert.equal(header[1].text, 'มอนิเตอร์ออเดอร์');
+      assert.match(header[2].contents[1].text, /^วันที่ \d{2}\/\d{2}\/\d{4}$/u);
+    }
     if (action.label === '💡 Help') assert.match(reply.text, /ตัวอย่างคำถาม/);
   }
   assert.deepEqual(calls, [['📦 Order', 101, 0, false], ['📊 Stock', 101], ['🚚 Report', 101, 0]]);
