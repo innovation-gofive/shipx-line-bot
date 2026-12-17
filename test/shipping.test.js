@@ -8,6 +8,7 @@ const { createClassifier, interpret, parseCommand } = require('../src/intent');
 const { createNotifications } = require('../src/notifications');
 const { answerCommand, createWorker } = require('../src/bot');
 const { shippingReply, stockReply } = require('../src/replies');
+const { failureReason } = require('../src/service-error');
 const groupId = 'C'+'1'.repeat(32), now = new Date('2026-11-05T09:00:00Z');
 const config = { shipxBaseUrl:'https://example.test', shipxApiKey:'test-key', shippingDateIsDueDate:true };
 const response = data => Response.json(data);
@@ -226,6 +227,42 @@ test('LINE push uses a retry key and treats an already accepted retry as success
     return new Response('',{status:409,headers:{'x-line-accepted-request-id':'accepted'}});
   });
   await client.push(groupId,message,key);
+});
+
+test('LINE push does not guess the cause of an unrecognized 429 or log the response body', async () => {
+  for (const response of [
+    Response.json({ message: 'An unknown reason with PRIVATE DATA' }, { status: 429 }),
+    new Response('Malformed PRIVATE DATA', { status: 429 }),
+  ]) {
+    const client = new LineClient({ lineToken: 'fake' }, async () => response);
+    await assert.rejects(client.push(groupId, { type: 'text', text: 'test' }, randomUUID()), error => {
+      assert.equal(error.statusCode, 429);
+      assert.equal(error.retryable, true);
+      assert.equal(failureReason(error), 'HTTP 429 (ยังระบุสาเหตุจาก LINE ไม่ได้)');
+      assert.doesNotMatch(error.message, /PRIVATE DATA/);
+      return true;
+    });
+  }
+});
+
+test('scheduled alerts also show a terminal audit outcome after three LINE 429 responses', async t => {
+  const { store } = setup(t);
+  const demo = new ShipXClient({ demo: true });
+  let currentTime = now, attempts = 0;
+  const line = new LineClient({ lineToken: 'fake' }, async () => {
+    attempts++;
+    return Response.json({ message: 'The API rate limit has been exceeded. Try again later.' }, { status: 429 });
+  });
+  const scheduler = createNotifications({ config, store, line, shipx: demo, clock: () => currentTime, present: null });
+  for (const elapsed of [0, 60000, 180000, 420000]) {
+    currentTime = new Date(now.getTime() + elapsed);
+    await scheduler.tick();
+  }
+  assert.equal(attempts, 3);
+  assert.equal(store.db.prepare('SELECT state FROM notifications WHERE group_id=?').get(groupId).state, 'failed');
+  const audit = store.audits().filter(row => row.action === 'notification.shipping');
+  assert.deepEqual(audit.map(row => row.outcome), ['send_failed', 'retry_pending', 'retry_pending']);
+  assert(audit.every(row => row.detail === 'HTTP 429 (ส่งข้อความ LINE ถี่เกินไป)'));
 });
 
 test('LINE push passes through the ordered Flex and text messages of a follow-up batch', async () => {

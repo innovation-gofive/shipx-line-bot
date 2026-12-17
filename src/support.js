@@ -8,6 +8,7 @@ const reasons = {
   customer_request: 'ลูกค้าฝากข้อความถึง Admin',
   company_access_not_verified:'ยังยืนยันสิทธิ์ข้อมูลบริษัทไม่ได้',
   unsupported: 'ยังไม่เข้าใจคำถาม', upstream_error: 'ตรวจข้อมูลจาก ShipX ไม่สำเร็จ',
+  line_report_delivery_failed: 'ส่งรายงานเข้า LINE ไม่สำเร็จ',
   configuration_required: 'ต้องตรวจการตั้งค่า', stock_unavailable: 'ยังตรวจยอดสต๊อกไม่ได้',
   ambiguous: 'ยังระบุรายการเดียวไม่ได้', search_limit: 'ค้นหาเกินขอบเขต',
 };
@@ -54,7 +55,7 @@ class SupportDesk {
     return this.settings();
   }
   create({ requestId, group, actor, question, reason, detail = null }, now = Date.now()) {
-    return this.store.transaction(() => {
+    const save = () => {
       this.db.prepare(`INSERT OR IGNORE INTO support_cases
         (request_id,group_id,company_id,group_name,company_name,mapping_revision,actor,question,reason,detail,created_at,updated_at)
         VALUES(?,?,?,?,?,?,?,?,?,?,?,?)`).run(requestId, group.id, group.company_id, group.name || group.id,
@@ -63,7 +64,8 @@ class SupportDesk {
       this.db.prepare(`INSERT OR IGNORE INTO admin_alert_jobs(job_key,case_id,kind,retry_key,created_at) VALUES(?,?,'question',?,?)`)
         .run(`case:${row.id}`, row.id, randomUUID(), now);
       return row;
-    });
+    };
+    return this.db.isTransaction ? save() : this.store.transaction(save);
   }
   list({ status = 'pending', query = '', page = 1, caseId } = {}) {
     if (!['pending','open','in_progress','resolved','all'].includes(status) || typeof query !== 'string' || query.length > 120 ||

@@ -6,6 +6,7 @@ const { addChoices } = require('./menus');
 const { reportDates, SHIPPING_ENDPOINT, SHIPPING_HISTORY_ENDPOINT } = require('./shipx');
 const { createPresenter } = require('./ai-response');
 const { failureReason } = require('./service-error');
+const { LINE_PUSH_ENDPOINT } = require('./line');
 const { NOTIFICATION_TIME_ZONE, isWarehouseWorkday } = require('./notification-time');
 const { tokenSettings } = require('./shipx-token');
 const time = new Intl.DateTimeFormat('en-GB', { timeZone: NOTIFICATION_TIME_ZONE, hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
@@ -57,6 +58,7 @@ function createNotifications({ config, store, shipx, line, shippingReports = nul
       .run(JSON.stringify(payload), group.id, day);
     if (!matches()) { finish('cancelled'); return; }
     if (isSummary && shippingReports && now.getTime() - cutoff.getTime() >= 86400000) { finish('expired'); return; }
+    let sending = false;
     try {
       store.db.prepare(`UPDATE ${table} SET attempts=attempts+1,next_attempt=? WHERE group_id=? AND day=?`)
         .run(now.getTime() + 60000 * (2 ** job.attempts), group.id, day);
@@ -133,11 +135,13 @@ function createNotifications({ config, store, shipx, line, shippingReports = nul
         const backgroundWindow = isSummary && shippingReports && sendAt.getTime() >= cutoff.getTime() && sendAt.getTime() - cutoff.getTime() < 86400000;
         if (!backgroundWindow && notificationRun(sendAt, scheduledTime, isSummary)?.day !== day) { finish('expired'); audit('expired'); return; }
         const batch = batches[index];
+        sending = true;
         await line.push(group.id, batch.messages, batch.key);
+        sending = false;
         if (index + 1 < batches.length) savePayload({ batches, next: index + 1 });
       }
       finish('sent');
-      audit('sent', '/v2/bot/message/push');
+      audit('sent', LINE_PUSH_ENDPOINT);
     } catch (error) {
       if (error.code === 'shipping_scan_pending') {
         store.db.prepare(`UPDATE ${table} SET attempts=MAX(0,attempts-1),next_attempt=? WHERE group_id=? AND day=?`)
@@ -151,7 +155,8 @@ function createNotifications({ config, store, shipx, line, shippingReports = nul
       }
       const terminal = error.retryable === false || record().attempts >= 3;
       if (terminal) finish('failed');
-      audit(terminal ? 'failed' : 'retry_pending', error?.endpoint, failureReason(error));
+      const outcome = terminal ? (sending ? 'send_failed' : 'failed') : 'retry_pending';
+      audit(outcome, sending ? LINE_PUSH_ENDPOINT : error?.endpoint, failureReason(error));
     }
   }
 

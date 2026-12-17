@@ -7,6 +7,7 @@ const { ShippingScanQueue } = require('../src/shipping-scan');
 const { answerCommand } = require('../src/bot');
 const { createNotifications } = require('../src/notifications');
 const { createApp } = require('../src/app');
+const { LineClient, LINE_PUSH_ENDPOINT } = require('../src/line');
 const { renderShippingScan } = require('../src/shipping-report');
 const { createHmac } = require('node:crypto');
 const { mkdtempSync, rmSync, rmdirSync } = require('node:fs');
@@ -70,6 +71,70 @@ test('report discovery and detail progress survive worker restarts and one compl
   assert.equal(f.sent.length, 1); assert.match(f.sent[0][1].altText, /29 ออเดอร์/);
   await f.tick(); assert.equal(f.sent.length, 1);
   assert.equal(f.sent[0][1].contents.footer.contents.at(-1).text, 'ABC Logistics x APF');
+});
+
+test('a third failed report push opens one Admin case and a separate notice retries when LINE recovers', async t => {
+  const f = setup(t), pushes = [];
+  const responses = [
+    'You have reached your monthly limit.',
+    'The API rate limit has been exceeded. Try again later.',
+    'You have reached your monthly limit.',
+    'You have reached your monthly limit.',
+  ];
+  const line = new LineClient(config, async (url, options) => {
+    assert.equal(new URL(url).pathname, LINE_PUSH_ENDPOINT);
+    pushes.push({ key: options.headers['X-Line-Retry-Key'], ...JSON.parse(options.body) });
+    return responses.length ? Response.json({ message: responses.shift() }, { status: 429 }) : Response.json({});
+  });
+  f.queue.line = line;
+  const question = '@Shiny รายงานการจัดส่งวันนี้';
+  const job = f.queue.request(f.store.group(groupId), cutoff, 'reply', true, 'USER', question);
+  assert.equal((await f.drain(job.id)).notify_state, 'pending');
+
+  for (const delay of [60000, 120000]) {
+    assert.equal(f.store.support.list().total, 0);
+    const next = f.queue.get(job.id).notify_next;
+    assert.equal(next, f.now.getTime() - 1000 + delay);
+    f.now = new Date(next);
+    await f.tick();
+  }
+  assert.equal(f.queue.get(job.id).notify_state, 'failed');
+  assert.equal(f.queue.get(job.id).notify_attempts, 3);
+  assert.deepEqual(pushes.map(push => push.key), Array(3).fill(job.retry_key));
+  const [item] = f.store.support.list().rows;
+  assert.equal(item.reason, 'line_report_delivery_failed');
+  assert.equal(item.status, 'open');
+  assert.equal(item.company_id, 101);
+  assert.equal(item.question, question);
+  assert.match(item.detail, new RegExp(`SCAN-${job.id}.*HTTP 429`));
+  assert.equal(f.store.support.settings().enabled, false);
+  const notice = () => f.store.db.prepare('SELECT * FROM shipping_delivery_notices WHERE scan_id=?').get(job.id);
+  assert.equal(notice().case_id, item.id);
+  assert.notEqual(notice().retry_key, job.retry_key);
+
+  f.queue = new ShippingScanQueue({ config, store: f.store, shipx: f.shipx, line, clock: () => f.now });
+  f.now = new Date(notice().next_attempt);
+  await f.tick();
+  assert.equal(notice().attempts, 1);
+  f.now = new Date(notice().next_attempt);
+  await f.tick();
+  await f.tick();
+  assert.equal(notice(), undefined);
+  assert.equal(pushes.length, 5);
+  const [apology, retry] = pushes.slice(3);
+  assert.deepEqual(apology, retry);
+  assert.equal(retry.to, groupId);
+  assert.deepEqual(retry.messages, [{ type: 'text',
+    text: 'ขออภัยที่ทำให้รอนานค่ะ หนูติดลิมิตจาก Line เดี๋ยวแจ้งแอดมินช่วยดูต่อให้ค่ะ' }]);
+  assert.equal(f.store.support.list().total, 1);
+  const audit = f.store.audits().filter(row => row.action === 'report.daily_shipped' && row.endpoint === LINE_PUSH_ENDPOINT);
+  assert.deepEqual(audit.map(row => [row.outcome, row.detail]), [
+    ['send_failed', 'HTTP 429 (โควตาข้อความ LINE ไม่พอ)'],
+    ['retry_pending', 'HTTP 429 (ส่งข้อความ LINE ถี่เกินไป)'],
+    ['retry_pending', 'HTTP 429 (โควตาข้อความ LINE ไม่พอ)'],
+  ]);
+  assert.deepEqual(f.store.audits().filter(row => row.action === 'report.delivery_notice').map(row => row.outcome),
+    ['sent', 'retry_pending']);
 });
 
 test('transient page timeouts retry the same page and retain finished detail work', async t => {

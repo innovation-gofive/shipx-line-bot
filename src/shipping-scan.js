@@ -3,6 +3,8 @@ const { serviceError, failureReason } = require('./service-error');
 const { reportDates, SHIPPING_HISTORY_ENDPOINT } = require('./shipx');
 const { dailyShippedReply, pendingShippingReply, handoffReply, addCompanyHeader } = require('./replies');
 const { isWarehouseWorkday } = require('./notification-time');
+const { LINE_PUSH_ENDPOINT } = require('./line');
+const { caseNumber } = require('./support');
 const time = new Intl.DateTimeFormat('en-GB', { timeZone: 'Asia/Bangkok', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
 const transient = error => ['timeout', 'connection_error'].includes(error.reason) || ['TimeoutError', 'AbortError'].includes(error.name) || error.statusCode === 429 || error.statusCode >= 500;
 
@@ -34,8 +36,8 @@ class ShippingScanQueue {
     return job;
   }
   get(id) { return this.store.db.prepare('SELECT * FROM shipping_scans WHERE id=?').get(id); }
-  audit(job, outcome, detail, endpoint = SHIPPING_HISTORY_ENDPOINT) {
-    this.store.audit({ groupId: job.group_id, companyId: job.company_id, actor: job.actor || 'System', action: 'report.daily_shipped',
+  audit(job, outcome, detail, endpoint = SHIPPING_HISTORY_ENDPOINT, action = 'report.daily_shipped') {
+    this.store.audit({ groupId: job.group_id, companyId: job.company_id, actor: job.actor || 'System', action,
       outcome, reference: `SCAN-${job.id}`, endpoint, detail, question: job.question });
   }
   link(job) {
@@ -151,13 +153,63 @@ class ShippingScanQueue {
       await this.line.push(job.group_id, payload, job.retry_key);
       if (this.stopping) return;
       this.store.db.prepare("UPDATE shipping_scans SET notify_state='sent' WHERE id=?").run(job.id);
-      this.audit(job, 'sent', undefined, '/v2/bot/message/push');
+      this.audit(job, 'sent', undefined, LINE_PUSH_ENDPOINT);
     } catch (error) {
       if (this.stopping) return;
-      this.store.db.prepare('UPDATE shipping_scans SET notify_attempts=notify_attempts+1,notify_state=?,notify_next=? WHERE id=?')
-        .run(job.notify_attempts >= 2 || error.retryable === false ? 'failed' : 'pending', this.clock().getTime() + 60000 * 2 ** job.notify_attempts, job.id);
-      this.audit(job, 'retry_pending', failureReason(error), '/v2/bot/message/push');
+      const exhausted = job.notify_attempts >= 2;
+      const terminal = exhausted || error.retryable === false;
+      const now = this.clock().getTime(), detail = failureReason(error);
+      this.store.transaction(() => {
+        this.store.db.prepare('UPDATE shipping_scans SET notify_attempts=notify_attempts+1,notify_state=?,notify_next=? WHERE id=?')
+          .run(terminal ? 'failed' : 'pending', terminal ? 0 : now + 60000 * 2 ** job.notify_attempts, job.id);
+        this.audit(job, terminal ? 'send_failed' : 'retry_pending', detail, LINE_PUSH_ENDPOINT);
+        if (exhausted && job.source === 'reply' && job.state === 'ready' && this.allowed(job)) {
+          this.openDeliveryCase(job, group, detail, error.statusCode === 429, now);
+        }
+      });
     }
+  }
+  openDeliveryCase(job, group, detail, limited, now) {
+    const question = job.question || `รายงานจัดส่ง ${job.day}`;
+    const reference = `SCAN-${job.id}`;
+    const item = this.store.support.create({ requestId: `shipping-scan:${job.id}`, group, actor: job.actor,
+      question, reason: 'line_report_delivery_failed', detail: `${reference} · ${detail}` }, now);
+    this.store.audit({ action: 'support.open', outcome: 'open', groupId: job.group_id, companyId: job.company_id,
+      actor: job.actor || 'System', question, reference: caseNumber(item.id), detail: reference, endpoint: LINE_PUSH_ENDPOINT });
+    const text = limited ?
+      'ขออภัยที่ทำให้รอนานค่ะ หนูติดลิมิตจาก Line เดี๋ยวแจ้งแอดมินช่วยดูต่อให้ค่ะ' :
+      'ขออภัยที่ทำให้รอนานค่ะ หนูส่งรายงานไม่สำเร็จ เดี๋ยวแจ้งแอดมินช่วยดูต่อให้ค่ะ';
+    this.store.db.prepare('INSERT OR IGNORE INTO shipping_delivery_notices(scan_id,case_id,text,retry_key,next_attempt) VALUES(?,?,?,?,?)')
+      .run(job.id, item.id, text, randomUUID(), now + 60000);
+  }
+  async flushDeliveryNotice() {
+    const { db } = this.store;
+    const notice = db.prepare(`SELECT n.*, c.status AS case_status FROM shipping_delivery_notices n
+      JOIN support_cases c ON c.id=n.case_id WHERE n.next_attempt<=? ORDER BY n.next_attempt,n.scan_id LIMIT 1`).get(this.clock().getTime());
+    if (!notice) return;
+    const job = this.get(notice.scan_id);
+    const remove = () => db.prepare('DELETE FROM shipping_delivery_notices WHERE scan_id=?').run(notice.scan_id);
+    if (!job || !this.allowed(job) || notice.case_status === 'resolved') { remove(); return; }
+    const audit = (outcome, detail) => this.audit(job, outcome, detail, LINE_PUSH_ENDPOINT, 'report.delivery_notice');
+    const finish = (outcome, detail) => this.store.transaction(() => {
+      remove();
+      audit(outcome, detail);
+    });
+    try {
+      await this.line.push(job.group_id, { type: 'text', text: notice.text }, notice.retry_key);
+    } catch (error) {
+      if (this.stopping) return;
+      if (error.retryable === false) {
+        finish('send_failed', failureReason(error));
+        return;
+      }
+      const delay = Math.min(3600000, 60000 * 2 ** Math.min(6, notice.attempts));
+      db.prepare('UPDATE shipping_delivery_notices SET attempts=attempts+1,next_attempt=? WHERE scan_id=?')
+        .run(this.clock().getTime() + delay, notice.scan_id);
+      audit('retry_pending', failureReason(error));
+      return;
+    }
+    finish('sent');
   }
   async tick() {
     if (this.running || this.stopping) return;
@@ -171,6 +223,7 @@ class ShippingScanQueue {
         else try { await this.step(job); } catch (error) { this.recordError(this.get(job.id), error); }
       }
       if (!this.stopping) await this.flush();
+      if (!this.stopping) await this.flushDeliveryNotice();
     } finally { this.running = false; }
   }
   start() {

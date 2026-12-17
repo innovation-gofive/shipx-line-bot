@@ -57,6 +57,13 @@ class Store {
         metadata TEXT NOT NULL, state TEXT NOT NULL DEFAULT 'pending', result TEXT,
         PRIMARY KEY(scan_id,order_id)
       );
+      CREATE TABLE IF NOT EXISTS shipping_delivery_notices (
+        scan_id INTEGER PRIMARY KEY REFERENCES shipping_scans(id) ON DELETE CASCADE,
+        case_id INTEGER NOT NULL REFERENCES support_cases(id) ON DELETE CASCADE,
+        text TEXT NOT NULL, retry_key TEXT NOT NULL, attempts INTEGER NOT NULL DEFAULT 0,
+        next_attempt INTEGER NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS shipping_delivery_notices_due ON shipping_delivery_notices(next_attempt);
       CREATE TABLE IF NOT EXISTS stock_reports (
         token_hash TEXT PRIMARY KEY, group_id TEXT NOT NULL REFERENCES groups(id), company_id INTEGER NOT NULL,
         report TEXT NOT NULL, expires_at INTEGER NOT NULL

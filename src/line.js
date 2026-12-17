@@ -1,5 +1,17 @@
 const { createHmac, timingSafeEqual } = require('node:crypto');
 const { serviceError } = require('./service-error');
+const LINE_PUSH_ENDPOINT = '/v2/bot/message/push';
+
+async function pushLimitReason(response) {
+  const body = await response.json().catch(() => null);
+  const message = typeof body?.message === 'string' ? body.message.trim().toLowerCase().replace(/\.$/, '') : '';
+  if (message === 'you have reached your monthly limit') return 'line_quota_exceeded';
+  if (message === 'the api rate limit has been exceeded' || message === 'the api rate limit has been exceeded. try again later') {
+    return 'line_rate_limited';
+  }
+  return 'line_limit_unknown';
+}
+
 function verifySignature(body, signature, secret) {
   if (!secret || typeof signature !== 'string' || !/^[A-Za-z0-9+/]{43}=$/.test(signature)) return false;
   const expected = createHmac('sha256', secret).update(body).digest(), supplied = Buffer.from(signature, 'base64');
@@ -41,13 +53,14 @@ class LineClient {
   async push(groupId, message, retryKey) {
     if (this.config.demo) return;
     const messages = Array.isArray(message) ? message : [message];
-    const response = await this.fetcher('https://api.line.me/v2/bot/message/push', {
+    const response = await this.fetcher(`https://api.line.me${LINE_PUSH_ENDPOINT}`, {
       method: 'POST', redirect: 'error', signal: AbortSignal.timeout(7000),
       headers: { Authorization: `Bearer ${this.config.lineToken}`, 'Content-Type': 'application/json', 'X-Line-Retry-Key': retryKey },
       body: JSON.stringify({ to: groupId, messages }),
     });
     if (response.ok || (response.status === 409 && response.headers.get('x-line-accepted-request-id'))) return;
-    throw Object.assign(serviceError('LINE', '/v2/bot/message/push', 'request_failed', response.status), { retryable: response.status >= 500 || response.status === 429 });
+    const reason = response.status === 429 ? await pushLimitReason(response) : 'request_failed';
+    throw Object.assign(serviceError('LINE', LINE_PUSH_ENDPOINT, reason, response.status), { retryable: response.status >= 500 || response.status === 429 });
   }
 }
-module.exports = { LineClient, verifySignature, addressedCommand };
+module.exports = { LINE_PUSH_ENDPOINT, LineClient, verifySignature, addressedCommand };
