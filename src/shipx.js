@@ -515,7 +515,7 @@ class ShipXClient {
 
 }
 function shippingSummary(date, orders) {
-  const summary = { date, scheduled: orders.length, due: 0, packed: 0, toPack: 0, readyToShip: 0, shipped: 0, cancelled: 0, returns: 0, unknown: 0, problemCount: 0, problems: [], followUp: { b2c: [], b2b: [], unknown: [] } };
+  const summary = { date, scheduled: orders.length, due: 0, packed: 0, toPack: 0, readyToShip: 0, shipped: 0, cancelled: 0, returns: 0, unknown: 0, pendingCancellation: 0, problemCount: 0, problems: [], followUp: { b2c: [], b2b: [], unknown: [] } };
   for (const order of orders) {
     if (order.status === 3001) { summary.cancelled++; continue; }
     if ([5001, 5002].includes(order.status)) { summary.returns++; continue; }
@@ -531,7 +531,10 @@ function shippingSummary(date, orders) {
         orderNo: safeText(order.orderDocumentNo || order.orderId), platform: safeText(order.shippingPlatform),
         status: orderStatus(order.status).label,
       });
-    } else summary.unknown++;
+    } else {
+      if (order.status === CANCEL_PENDING_STATUS) summary.pendingCancellation++;
+      summary.unknown++;
+    }
     if (UNPACKED_STATUSES.includes(order.status) || ![2003, 2004, ...SHIPPED_STATUSES].includes(order.status)) {
       const type = order.orderType === 1 ? 'b2b' : order.orderType === 0 ? 'b2c' : 'unknown';
       summary.followUp[type].push({ orderNo: safeText(order.orderDocumentNo || order.orderId),

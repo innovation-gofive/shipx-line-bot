@@ -5,7 +5,7 @@ const { ShipXClient, SEARCH_ENDPOINT, SHIPPING_ENDPOINT } = require('../src/ship
 const { parseCommand, interpret, createClassifier } = require('../src/intent');
 const { answerCommand } = require('../src/bot');
 const { choiceByKey } = require('../src/menus');
-const { orderTimelineReply, overviewReply } = require('../src/replies');
+const { orderTimelineReply, shippingReply } = require('../src/replies');
 const { timelineTimestamp } = require('../src/order-timeline');
 const { shippingIssuesLink, renderShippingReport } = require('../src/shipping-report');
 const { presentationSpec, applyPresentation } = require('../src/ai-response');
@@ -185,7 +185,7 @@ test('pending cancellation uses the ShipX label in follow-up links and stays sep
   assert.equal(round.cancelled, 1);
   assert.equal(round.packed, 0);
   assert.equal(round.unknown, 1);
-  assert.match(overviewReply([round]).text, /รอยืนยันการยกเลิก.*1/);
+  assert.match(shippingReply(await client.shippingProgress(101, now)).text, /รอยืนยันการยกเลิก.*1/);
 });
 
 test('follow-up links include every verified issue beyond the five-row preview and survive AI presentation', async t => {

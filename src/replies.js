@@ -71,7 +71,7 @@ function addCompanyHeader(reply, companyName) {
   const footerLabel = `${company} x APF`;
   const stamp = bubble => {
     if (bubble?.type !== 'bubble' || !bubble.header?.contents) return;
-    if (reply.view?.theme.monitor) {
+    if (bubble.header.contents[0]?.layout === 'horizontal' && bubble.header.contents[0].contents[1]?.type === 'text') {
       bubble.header.contents[0].contents[1].text = company;
     } else {
       // Replace the generic tagline while preserving the title and status colours.
@@ -152,35 +152,23 @@ function orderTimelineReply(result, companyName, page = 0) {
 }
 
 // Add after AI presentation, which reconstructs a card from verified sections.
-function addShippingIssuesLink(reply, url) {
+function addShippingIssuesLink(reply, url, includeReview = false) {
   const monitor = reply.view?.theme.monitor;
   if (monitor) {
-    if (monitor.toPack && url) reply.message.contents.body.contents.push(box([
-      text(`ดู ${fmt(monitor.toPack)} ออเดอร์ที่ยังแพ็กไม่เสร็จ ›`, { color: '#FFFFFF', align: 'center', weight: 'bold' }),
+    const count = monitor.toPack + (includeReview ? monitor.unknown : 0);
+    if (!count) return reply;
+    const label = monitor.problemCount || (includeReview && monitor.unknown) ? 'ออเดอร์ที่ต้องติดตาม' : 'ออเดอร์ที่ยังแพ็กไม่เสร็จ';
+    reply.message.contents.body.contents.push(url ? box([
+      text(`ดู ${fmt(count)} ${label} ›`, { color: '#FFFFFF', align: 'center', weight: 'bold' }),
     ], { backgroundColor: '#064ECB', paddingAll: '12px', cornerRadius: '10px', margin: 'lg',
-      action: { type: 'uri', label: 'ดูออเดอร์ที่ยังแพ็กไม่เสร็จ', uri: url } }));
+      action: { type: 'uri', label: 'ดู' + label, uri: url } })
+      : text('รายการออเดอร์ยังไม่พร้อม กรุณาลองสอบถามใหม่', { size: 'xs', color: muted, margin: 'sm' }));
     return reply;
   }
   if (url) reply.message.contents.body.contents.push(text('ดูออเดอร์ที่ต้องติดตามทั้งหมด ›', {
     size: 'xs', color: accent, align: 'center', margin: 'sm',
     action: { type: 'uri', label: 'ดูออเดอร์ทั้งหมด', uri: url },
   }));
-  return reply;
-}
-
-function addOrderMonitorLinks(reply, links) {
-  const start = 1 + (reply.view.metric ? 1 : 0);
-  reply.view.sections.forEach((section, index) => {
-    const entry = links.find(link => link.date === section.date);
-    if (!entry || !entry.count) return;
-    const sectionBox = reply.message.contents.body.contents[start + index];
-    if (sectionBox?.type !== 'box') return;
-    const label = entry.toReview ? 'ดูออเดอร์ที่ต้องติดตาม' : 'ดูออเดอร์ที่ยังไม่แพ็ค';
-    sectionBox.contents.push(entry.url ? text(`${label} (${fmt(entry.count)}) ›`, {
-      size: 'xs', color: accent, align: 'center', margin: 'md',
-      action: { type: 'uri', label: 'ดูรายการออเดอร์', uri: entry.url },
-    }) : text('รายการออเดอร์ยังไม่พร้อม กรุณาลองสอบถามใหม่', { size: 'xs', color: muted, margin: 'sm' }));
-  });
   return reply;
 }
 
@@ -221,42 +209,6 @@ function stockReply(stock) {
     `${stock.sku} · พร้อมขาย ${fmt(stock.ready)}`, { label: 'จำนวนพร้อมขาย', value: fmt(stock.ready), warning: stock.ready <= 0 }), { ready: fmt(stock.ready) });
 }
 
-function overviewReply(days, offset = 0) {
-  const entries = days.map((day, index) => ({ day, offset: offset === null ? null : offset + index })).filter(({ day, offset: dayOffset }) =>
-    days.length === 1 || dayOffset <= 1 || day.unpacked || (day.problems ?? day.attention) || day.pendingCancellation || day.unknown);
-  days = entries.map(entry => entry.day);
-  const hasPending = days.some(d => d.unpacked || d.awaitingShipment || d.attention);
-  const hasUnknown = days.some(d => d.unknown);
-  const status = hasPending ? 'ยังมีออเดอร์ที่ต้องดำเนินการค่ะ' :
-    hasUnknown ? 'มีบางออเดอร์ที่ยังแยกสถานะไม่ได้ค่ะ' : 'ไม่พบออเดอร์ค้างในสถานะที่ตรวจได้ค่ะ';
-  const dayLabels = ['วันนี้', 'เมื่อวาน', 'สองวันก่อน'];
-  const selectedDay = days.length === 1 ? dayLabels[entries[0].offset] : undefined;
-  const subtitle = days.length === 1 ? `กำหนดส่ง${selectedDay ? `${selectedDay} ·` : ''} ${dateLabel(days[0].date)}` : 'สรุปออเดอร์ตามวันกำหนดส่ง';
-  const sections = days.map((day, i) => ({
-    date: day.date,
-    heading: days.length > 1 ? `${dayLabels[entries[i].offset]} · ${dateLabel(day.date)}` : undefined,
-    rows: [
-      ...(days.length > 1 ? [['ออเดอร์ทั้งหมด', fmt(day.total)]] : []),
-      ['ยกเลิก', Number.isInteger(day.cancelled) ? fmt(day.cancelled) : 'ยังตรวจสอบไม่ได้', false, { color: '#E11D48' }],
-      ...(day.pendingCancellation ? [[CANCEL_PENDING_LABEL, fmt(day.pendingCancellation), true, { color: statusTheme(CANCEL_PENDING_LABEL).color }]] : []),
-      ['แพ็คแล้ว', fmt(day.packed ?? day.awaitingShipment + day.complete - (day.cancelled || 0)), false, { color: '#059669' }],
-      ['ยังไม่แพ็ค', fmt(day.unpacked), day.unpacked > 0],
-      ['มีปัญหา / ของหมด', fmt(day.problems ?? day.attention), (day.problems ?? day.attention) > 0, { color: '#E11D48' }],
-      ...(day.returns ? [['อยู่ระหว่างคืน / คืนแล้ว', fmt(day.returns)]] : []),
-      ...(day.unknown ? [['ต้องตรวจเพิ่ม', fmt(day.unknown), true]] : []),
-    ],
-  }));
-  const reply = withVariables(card('📋 มอนิเตอร์ออเดอร์', subtitle, sections,
-    'อ้างอิงวันกำหนดส่งใน ShipX ตามเวลาไทย', status,
-    days.length === 1 ? { label: 'ออเดอร์ตามกำหนดส่ง', value: `${fmt(days[0].total)} ออเดอร์` } : undefined), {
-    total: fmt(days.reduce((sum, day) => sum + day.total, 0)),
-    unpacked: fmt(days.reduce((sum, day) => sum + day.unpacked, 0)),
-    unknown: fmt(days.reduce((sum, day) => sum + day.unknown, 0)),
-  });
-  reply.view.fixedOrder = true;
-  return reply;
-}
-
 function salesReply(report) {
   const period = report.from === report.to ? dateLabel(report.to) : `${dateLabel(report.from)} ถึง ${dateLabel(report.to)}`;
   return withVariables(card('📊 รายงานยอดขาย', `ช่วงวันที่ ${period}`, [{ rows: [
@@ -267,7 +219,7 @@ function salesReply(report) {
 }
 
 function packingMonitor(report, footerLabel) {
-  const { assetBase, due, packed, packedPercent, toPack, readyToShip, shipped, cancelled, returns, unknown, scheduled } = report;
+  const { assetBase, due, packed, packedPercent, unpacked, problemCount, readyToShip, shipped, cancelled, returns, pendingCancellation, unverified, scheduled } = report;
   const complete = due > 0 && packed === due;
   const gold = '#FFDA54', green = '#066436', blue = '#0754D6';
   const image = (name, size, fallback) => assetBase
@@ -309,8 +261,10 @@ function packingMonitor(report, footerLabel) {
   }
 
   const rows = [
-    ['pending', '📦', 'ยังแพ็กไม่เสร็จ', toPack, toPack ? '#CB4900' : ink],
-    ...(unknown ? [['review', '⚠️', 'ต้องตรวจสถานะเพิ่ม', unknown, warning]] : []),
+    ['pending', '📦', 'ยังแพ็กไม่เสร็จ', unpacked, unpacked ? '#CB4900' : ink],
+    ['review', '⚠️', 'มีปัญหา / ของหมด', problemCount, problemCount ? '#E11D48' : ink],
+    ...(pendingCancellation ? [['review', '⚠️', CANCEL_PENDING_LABEL, pendingCancellation, warning]] : []),
+    ...(unverified ? [['review', '⚠️', 'ต้องตรวจสถานะเพิ่ม', unverified, warning]] : []),
     ['ready', '📦', 'แพ็กแล้ว รอส่ง', readyToShip],
     ['shipped', '🚚', 'ส่งออกจากคลังแล้ว', shipped],
     ['cancelled', '❌', 'ยกเลิก', cancelled],
@@ -338,12 +292,18 @@ function packingMonitor(report, footerLabel) {
 }
 
 function shippingReply(report, issuesOnly = false, notificationTime = null, assetBase) {
+  // ShipX includes problem and out-of-stock orders in toPack. Keep them in
+  // the progress denominator and detail link, but display each order only once.
+  const { problemCount = 0, pendingCancellation = 0 } = report;
+  const unpacked = report.toPack - problemCount, unverified = report.unknown - pendingCancellation;
   const sections = issuesOnly ? [{ rows: [
     ['ยังแพ็คไม่เสร็จ', fmt(report.toPack), true],
     ...(report.unknown ? [['ต้องตรวจสถานะเพิ่ม', fmt(report.unknown), true]] : []),
   ] }] : [{ rows: [
-    ['ยังแพ็คไม่เสร็จ', fmt(report.toPack), report.toPack > 0],
-    ...(report.unknown ? [['ยังตรวจสถานะไม่ได้', fmt(report.unknown), true]] : []),
+    ['ยังแพ็คไม่เสร็จ', fmt(unpacked), unpacked > 0],
+    ['มีปัญหา / ของหมด', fmt(problemCount), problemCount > 0],
+    ...(pendingCancellation ? [[CANCEL_PENDING_LABEL, fmt(pendingCancellation), true]] : []),
+    ...(unverified ? [['ยังตรวจสถานะไม่ได้', fmt(unverified), true]] : []),
     ['แพ็คแล้ว / รอส่ง', fmt(report.readyToShip)],
     ['ส่งออกจากคลังแล้ว', fmt(report.shipped)],
     ['ออเดอร์ตามกำหนดส่งทั้งหมด', fmt(report.scheduled)],
@@ -373,13 +333,15 @@ function shippingReply(report, issuesOnly = false, notificationTime = null, asse
   // Only aggregate fields belong in the layout, never the order lists or detail link.
   const { date, due, packed, packedPercent, toPack, readyToShip, shipped, cancelled, returns, unknown, scheduled } = report;
   const theme = issuesOnly ? {} : { monitor: { date, due, packed, packedPercent, toPack, readyToShip, shipped, cancelled, returns, unknown, scheduled,
+    unpacked, problemCount, pendingCancellation, unverified,
     assetBase: assetBase?.startsWith('https://') ? assetBase : undefined } };
   const reply = withVariables(card(title, subtitle, sections, note,
-    `ต้องส่ง ${fmt(report.due)} · แพ็คแล้ว ${fmt(report.packed)} · ยังไม่เสร็จ ${fmt(report.toPack)}`,
+    `ต้องส่ง ${fmt(due)} · แพ็คแล้ว ${fmt(packed)} · ยังไม่เสร็จ ${fmt(issuesOnly ? toPack : unpacked)}` +
+      (issuesOnly ? '' : ` · มีปัญหา / ของหมด ${fmt(problemCount)}`),
     issuesOnly ? { label: 'ออเดอร์ที่ควรติดตามก่อนส่ง', value: `${fmt(report.toPack + report.unknown)} ออเดอร์`, warning: report.toPack + report.unknown > 0 } : packingMetric,
     undefined, theme), {
     scheduled: fmt(report.scheduled), due: fmt(report.due),
-    packed: fmt(report.packed), toPack: fmt(report.toPack), unknown: fmt(report.unknown),
+    packed: fmt(packed), toPack: fmt(issuesOnly ? toPack : unpacked), problemCount: fmt(problemCount), unknown: fmt(issuesOnly ? unknown : unverified),
   });
   if (!issuesOnly) reply.view.fixedOrder = true;
   return reply;
@@ -444,4 +406,4 @@ function shippingFollowUpReply(groups, date, notificationTime, url) {
   return summary;
 }
 
-module.exports = { orderReply, orderTimelineReply, addShippingIssuesLink, addOrderMonitorLinks, addCompanyHeader, stockReply, overviewReply, salesReply, shippingReply, dailyShippedReply, pendingShippingReply, shippingFollowUpReply, stockOverviewReply, handoffReply, adminRequestReply, card };
+module.exports = { orderReply, orderTimelineReply, addShippingIssuesLink, addCompanyHeader, stockReply, salesReply, shippingReply, dailyShippedReply, pendingShippingReply, shippingFollowUpReply, stockOverviewReply, handoffReply, adminRequestReply, card };

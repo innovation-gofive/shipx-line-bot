@@ -122,8 +122,7 @@ test('overview keeps cancelled orders in the gross total and shows the remainder
     return response({ data: { items: items.slice((pageNumber - 1) * 100, pageNumber * 100), totalCount: items.length } });
   });
   const rows = await client.orderOverview(101, 1, now);
-  const reply = require('../src/replies').overviewReply(rows);
-  assert.match(reply.text, /ออเดอร์ตามกำหนดส่ง: 127 ออเดอร์\nยกเลิก: 5\nแพ็คแล้ว: 122/);
+  assert.deepEqual([rows[0].total, rows[0].cancelled, rows[0].packed], [127, 5, 122]);
 });
 
 test('overview uses a complete company-scoped list by shipping date without order-date or status filters', async () => {
@@ -205,9 +204,9 @@ test('feature opt-in is independent; permission changes during AI or ShipX suppr
 test('LINE client submits the Flex card from a scoped report without including other groups', async t => {
   const store=new Store(':memory:'); t.after(()=>store.close()); store.seedDemo();
   const result=await answerCommand({store,shipx:new ShipXClient({demo:true}),groupId,text:'สรุปออเดอร์ค้างวันนี้และย้อนหลัง 2 วัน'});
-  assert.match(result.text,/ยังไม่แพ็ค/);
+  assert.match(result.text,/ยังแพ็คไม่เสร็จ/);
   assert.match(result.text,/เมื่อวาน/);
-  assert.doesNotMatch(result.text,/สองวันก่อน/);
+  assert.match(result.text,/สองวันก่อน/);
   const line=new LineClient({lineToken:'fake'},async (url,options)=>{
     assert.equal(url,'https://api.line.me/v2/bot/message/reply');
     const {replyToken,messages}=JSON.parse(options.body);
@@ -215,7 +214,8 @@ test('LINE client submits the Flex card from a scoped report without including o
     assert.equal(messages.length,1);
     assert.equal(messages[0].type,'flex');
     assert.match(messages[0].altText,/มอนิเตอร์ออเดอร์/);
-    assert.equal(messages[0].contents.body.contents.filter(x=>x.type==='box').length,2);
+    assert.equal(messages[0].contents.type, 'carousel');
+    assert.equal(messages[0].contents.contents.length, 3);
     assert(Buffer.byteLength(JSON.stringify(messages[0].contents))<30000);
     return response({});
   });

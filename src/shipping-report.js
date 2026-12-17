@@ -106,13 +106,6 @@ function shippingIssuesLink(store, group, report, time, origin, now = Date.now()
   return link.href;
 }
 
-function orderMonitorLink(store, group, day, time, origin, now = Date.now()) {
-  const toReview = day.unknown + (day.pendingCancellation ?? 0);
-  const url = shippingIssuesLink(store, group, { date: day.date, toPack: day.unpacked, unknown: toReview,
-    followUp: day.followUp, basis: 'shipping_date' }, time, origin, now);
-  return { date: day.date, count: day.unpacked + toReview, toReview, url };
-}
-
 function shippingReportPage(preview) {
   const assets = preview ? '../public/' : '/';
   return `<!doctype html>
@@ -134,4 +127,4 @@ function shippingReportPage(preview) {
 </html>`;
 }
 
-module.exports = { shippingOrderSections, renderShippingReport, renderShippingScan, shippingReportPage, shippedReportLink, shippingIssuesLink, orderMonitorLink, shippingPlatforms, expressPlatform };
+module.exports = { shippingOrderSections, renderShippingReport, renderShippingScan, shippingReportPage, shippedReportLink, shippingIssuesLink, shippingPlatforms, expressPlatform };

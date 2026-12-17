@@ -4,7 +4,7 @@ const { ShipXClient, SHIPPING_ENDPOINT } = require('../src/shipx');
 const { Store } = require('../src/store');
 const { createApp } = require('../src/app');
 const { answerCommand } = require('../src/bot');
-const { shippingFollowUpReply, overviewReply } = require('../src/replies');
+const { shippingFollowUpReply, shippingReply } = require('../src/replies');
 const { presentationSpec, applyPresentation } = require('../src/ai-response');
 const { shippedReportLink } = require('../src/shipping-report');
 const groupId = 'C' + '1'.repeat(32);
@@ -26,13 +26,17 @@ test('scheduled shipping monitoring keeps packing, problems and returns mutually
   assert.equal(day.total, 12);
   assert.deepEqual([day.cancelled, day.packed, day.unpacked, day.problems, day.returns, day.unknown], [1, 5, 1, 2, 2, 1]);
   assert.equal(day.total, day.cancelled + day.packed + day.unpacked + day.problems + day.returns + day.unknown);
-  const reply = overviewReply([day]);
+  const reply = shippingReply(await client.shippingProgress(101, now, 0, { allDue: true }));
   assert.match(reply.text, /มีปัญหา \/ ของหมด: 2/);
-  const spec = presentationSpec(reply, 'overview');
-  const ai = applyPresentation(reply, 'overview', { title: spec.titles[0], summaryTemplate: spec.templates[0], density: 'compact', sectionOrder: spec.sections.map(s => s.id), rowOrder: spec.sections.flatMap(s => s.rows).reverse() });
-  assert.equal(ai.message.contents.header.contents[1].text, reply.view.title);
-  assert.equal(ai.message.contents.body.contents[1].contents[0].text, '12 ออเดอร์');
-  assert.equal(ai.view.sections[0].rows[0][0], 'ยกเลิก');
+  const spec = presentationSpec(reply, 'shipping');
+  const ai = applyPresentation(reply, 'shipping', { title: spec.titles[0], summaryTemplate: spec.templates[0], density: 'compact', sectionOrder: spec.sections.map(s => s.id), rowOrder: spec.sections.flatMap(s => s.rows).reverse() });
+  assert.equal(ai.message.contents.header.contents[1].text, 'มอนิเตอร์ออเดอร์');
+  const rows = ai.message.contents.body.contents[2].contents.filter(item => item.type === 'box');
+  const totals = Object.fromEntries(rows.map(row => row.contents.slice(1).map(node => node.text)));
+  assert.equal(totals['ยังแพ็กไม่เสร็จ'], '1');
+  assert.equal(totals['มีปัญหา / ของหมด'], '2');
+  assert.equal(totals['ออเดอร์ทั้งหมด'], '12');
+  assert.equal(rows.slice(0, -1).reduce((n, row) => n + Number(row.contents[2].text), 0), 12);
 });
 
 test('an order creation date alone cannot prove the scheduled shipping date', async () => {
@@ -83,5 +87,5 @@ test('query shipping cards link to the exact verified snapshot and use small tex
   assert.doesNotMatch(JSON.stringify(reply.message), /SENT-123/);
   const followUps = reply.message.contents.footer.contents[0].contents;
   assert(followUps.every(component => component.type === 'text'));
-  assert.deepEqual(followUps.map(component => store.botAction(component.action.data, groupId)).sort(), ['orders', 'packing']);
+  assert.deepEqual(followUps.map(component => store.botAction(component.action.data, groupId)).sort(), ['packing']);
 });

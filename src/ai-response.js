@@ -44,7 +44,7 @@ function applyPresentation(reply, type, plan) {
   const result = card(view.fixedOrder ? view.title : plan.title, view.subtitle, sections, view.note, view.altDetail, view.metric, view.footerLabel, view.theme);
   // Preserve all original factual fields and notes. Only the approved summary is added.
   // Keep report cards scannable. Long AI summaries remain in the accessible text reply.
-  if (!['overview', 'shipping', 'shipping_issues'].includes(type)) result.message.contents.body.contents.unshift({ type: 'text', text: summary, size: 'sm', color: '#172338', wrap: true });
+  if (!['shipping', 'shipping_issues'].includes(type)) result.message.contents.body.contents.unshift({ type: 'text', text: summary, size: 'sm', color: '#172338', wrap: true });
   result.message.contents.body.spacing = plan.density === 'compact' ? 'sm' : 'md';
   result.text = summary + '\n' + result.text;
   return result;

@@ -127,10 +127,10 @@ test('unknown-status warning survives presentation and calculations stay exact',
   assert.match(result.text,/ยังตรวจสถานะไม่ได้: 1/);
   assert.match(result.text,/แพ็คแล้ว 4 จาก 8 ออเดอร์: 50%/);
   assert.match(result.text,/ออเดอร์ตามกำหนดส่งทั้งหมด: 10/);
-  assert.match(result.text,/ยังแพ็คไม่เสร็จ: 3/);
+  assert.match(result.text,/ยังแพ็คไม่เสร็จ: 2/);
   const rows = result.message.contents.body.contents[2].contents.filter(node => node.type === 'box');
-  assert.deepEqual(rows.slice(0, 2).map(row => row.contents.slice(1).map(node => node.text)),
-    [['ยังแพ็กไม่เสร็จ', '3'], ['ต้องตรวจสถานะเพิ่ม', '1']]);
+  assert.deepEqual(rows.slice(0, 3).map(row => row.contents.slice(1).map(node => node.text)),
+    [['ยังแพ็กไม่เสร็จ', '2'], ['มีปัญหา / ของหมด', '1'], ['ต้องตรวจสถานะเพิ่ม', '1']]);
 });
 
 test('worker runs AI command -> scoped API -> AI presentation -> LINE, and leaves no private AI payload', async t => {

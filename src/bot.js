@@ -2,8 +2,8 @@ const { SEARCH_ENDPOINT, VARIANT_ENDPOINT, STOCK_ENDPOINT, SALES_ENDPOINT, SHIPP
 const { serviceError } = require('./service-error');
 const { parseCommand, interpret, createClassifier, HELP } = require('./intent');
 const { createPresenter } = require('./ai-response');
-const { orderReply, orderTimelineReply, addShippingIssuesLink, addOrderMonitorLinks, addCompanyHeader, stockReply, overviewReply, salesReply, shippingReply, dailyShippedReply, stockOverviewReply, handoffReply, adminRequestReply } = require('./replies');
-const { shippedReportLink, shippingIssuesLink, orderMonitorLink } = require('./shipping-report');
+const { orderReply, orderTimelineReply, addShippingIssuesLink, addCompanyHeader, stockReply, salesReply, shippingReply, dailyShippedReply, stockOverviewReply, handoffReply, adminRequestReply } = require('./replies');
+const { shippedReportLink, shippingIssuesLink } = require('./shipping-report');
 const { helpReply, questionExamplesReply, addChoices, addTimelineNavigation, choiceByKey, relatedChoices, addQuickReplies } = require('./menus');
 const { stockReportLink } = require('./stock-page');
 const { failureReason } = require('./service-error');
@@ -120,7 +120,7 @@ async function answerCommand({ store, shipx, groupId, text, actor = null, questi
     return plain(fallbackConversation(group, feature.label));
   }
   if (!stillAllowed()) return changed();
-  let reply, outcome, issuesReport, overviewReports, deferred = false, configurationRequired = false, accessUnavailable = false;
+  let reply, outcome, issuesReport, history, deferred = false, configurationRequired = false, accessUnavailable = false;
   audit.endpoint = feature.endpoint;
   const selectedDay = command.date ? new Date(`${command.date}T00:00:00+07:00`) : undefined;
   try {
@@ -141,11 +141,17 @@ async function answerCommand({ store, shipx, groupId, text, actor = null, questi
       if (!stillAllowed()) return changed();
       reply = stockOverviewReply(report, command.type === 'stock_reorder', group.company_name, 0, stockReportLink(store, group, report, shipx.config?.origin));
       outcome = 'success';
-    } else if (['shipping', 'shipping_issues'].includes(command.type)) {
+    } else if (['overview', 'shipping', 'shipping_issues'].includes(command.type)) {
       const issuesOnly = command.type === 'shipping_issues';
-      const report = await shipx.shippingProgress(group.company_id, selectedDay || new Date(), command.offset || 0, { allDue: issuesOnly });
-      reply = shippingReply(report, issuesOnly, null, shipx.config?.origin);
-      issuesReport = report;
+      const now = selectedDay || new Date(), offset = command.offset || 0;
+      const load = index => shipx.shippingProgress(group.company_id, now, offset + index, { allDue: issuesOnly });
+      if (command.type === 'overview' && command.days === 3) {
+        const days = await Promise.all([0, 1, 2].map(load));
+        history = days.filter((day, i) => i < 2 || day.toPack || day.unknown);
+      } else {
+        issuesReport = await load(0);
+        reply = shippingReply(issuesReport, issuesOnly, null, shipx.config?.origin);
+      }
       outcome = 'success';
     } else if (command.type === 'daily_shipped') {
       const now = new Date(),offset=command.offset || 0;
@@ -171,13 +177,9 @@ async function answerCommand({ store, shipx, groupId, text, actor = null, questi
           shippedReportLink(store, group, report, time, shipx.config?.origin, now.getTime(), 'reply'));
         outcome = 'success';
       }
-    } else {
+    } else if (command.type === 'sales') {
       const now = new Date(), offset = command.offset || 0;
-      if (command.type === 'sales') reply = salesReply(await shipx.salesReport(group.company_id, command.days, now, offset));
-      else {
-        overviewReports = await shipx.orderOverview(group.company_id, command.days, selectedDay || now, offset);
-        reply = overviewReply(overviewReports, command.date ? null : offset);
-      }
+      reply = salesReply(await shipx.salesReport(group.company_id, command.days, now, offset));
       outcome = 'success';
     }
   } catch (error) {
@@ -195,7 +197,7 @@ async function answerCommand({ store, shipx, groupId, text, actor = null, questi
   }
   if (reply && present && !deferred) {
     try {
-      const composed = await present(reply, { type: command.type, canContinue: stillAllowed });
+      const composed = await present(reply, { type: command.type === 'overview' ? 'shipping' : command.type, canContinue: stillAllowed });
       if (!stillAllowed()) return changed();
       if (composed?.reply && ['generated', 'fallback'].includes(composed.outcome)) {
         reply = composed.reply;
@@ -205,17 +207,22 @@ async function answerCommand({ store, shipx, groupId, text, actor = null, questi
   }
   if (!stillAllowed()) return changed();
   store.audit({ ...audit, outcome });
+  const attachDetails = (card, report) => {
+    const includeReview = command.type === 'overview';
+    const now = Date.now();
+    const url = shippingIssuesLink(store, group, includeReview ? { ...report, basis: 'shipping_date' } : report,
+      bangkokTime.format(new Date(now)), shipx.config?.origin, now, 'reply', command.type === 'shipping' ? 'unpacked' : 'all');
+    return addShippingIssuesLink(card, url, includeReview);
+  };
+  if (history) {
+    const cards = history.map(day => attachDetails(shippingReply(day, false, null, shipx.config?.origin), day));
+    const text = cards.map((entry, i) => ['วันนี้', 'เมื่อวาน', 'สองวันก่อน'][i] + ' · ' + entry.text).join('\n');
+    return complete({ text, message: { type: 'flex', altText: 'มอนิเตอร์ออเดอร์ย้อนหลัง',
+      contents: { type: 'carousel', contents: cards.map(entry => entry.message.contents) } } });
+  }
   if (reply) {
     if (deferred) return { ...reply, revision: group.revision };
-    if (overviewReports) {
-      const now = Date.now(), time = bangkokTime.format(new Date(now));
-      addOrderMonitorLinks(reply, overviewReports.map(day => orderMonitorLink(store, group, day, time, shipx.config?.origin, now)));
-    }
-    if (issuesReport) {
-      const unpackedOnly = command.type === 'shipping';
-      addShippingIssuesLink(reply, shippingIssuesLink(store, group, issuesReport, bangkokTime.format(new Date()), shipx.config?.origin,
-        Date.now(), 'reply', unpackedOnly ? 'unpacked' : 'all'));
-    }
+    if (issuesReport) attachDetails(reply, issuesReport);
     if (command.type === 'order_timeline') addTimelineNavigation(reply, store, group, command.reference);
     return complete(addChoices(reply, store, group, relatedChoices(command.type), true));
   }

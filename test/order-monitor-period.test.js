@@ -5,7 +5,6 @@ const { ShipXClient, SHIPPING_ENDPOINT } = require('../src/shipx');
 const { parseCommand, interpret } = require('../src/intent');
 const { answerCommand } = require('../src/bot');
 const { helpReply, choiceByKey, addQuickReplies } = require('../src/menus');
-const { overviewReply } = require('../src/replies');
 const { presentationSpec, applyPresentation } = require('../src/ai-response');
 const { createApp } = require('../src/app');
 
@@ -37,7 +36,41 @@ function setup(t, statuses = [2002]) {
   return { store, requested, ask, shipx };
 }
 
-const detailLinks = reply => reply.message.contents.body.contents.flatMap(node => node.contents || []).filter(node => node.action?.type === 'uri');
+const detailLinks = reply => (reply.message.contents.type === 'carousel' ? reply.message.contents.contents : [reply.message.contents]).flatMap(bubble => bubble.body.contents).filter(node => node.action?.type === 'uri');
+
+test('monitor and Order use the same new layout and keep a problem-only backlog visible and linked', async t => {
+  const { store, shipx, ask } = setup(t);
+  const statuses = [...Array(590).fill(2005), ...Array(18).fill(3001), 5001, 5002, 3004];
+  shipx.ordersDueForShipping = async (company, date, signal, from) => {
+    assert.equal(company, 101);
+    assert.equal(from, dates[2]);
+    return statuses.map((status, i) => ({ orderId: i + 1, orderDocumentNo: 'SO' + (i + 1), status, orderType: 0 }));
+  };
+  let presentation;
+  const typed = await answerCommand({ store, shipx, groupId, text: 'มอนิเตอร์ออเดอร์วันนี้', present: async (card, { type }) => {
+    presentation = type;
+    const spec = presentationSpec(card, type);
+    return { outcome: 'generated', reply: applyPresentation(card, type, { title: spec.titles[0], summaryTemplate: spec.templates[1], density: 'compact',
+      sectionOrder: spec.sections.map(section => section.id), rowOrder: spec.sections.flatMap(section => section.rows).reverse() }) };
+  } });
+  assert.equal(presentation, 'shipping');
+  assert.match(typed.text, /ยังแพ็คไม่เสร็จ 0 ออเดอร์ มีปัญหา \/ ของหมด 1 ออเดอร์/);
+  for (const reply of [typed, await ask(choiceByKey('orders_today').command), await ask(choiceByKey('orders').command)]) {
+    const { header, body, footer } = reply.message.contents;
+    assert.equal(header.background.type, 'linearGradient');
+    assert.deepEqual(footer.contents[0].contents.map(node => node.text), ['รายงานการจัดส่ง', 'ความคืบหน้าแพ็ค']);
+    const rows = body.contents[2].contents.filter(node => node.type === 'box');
+    const counts = Object.fromEntries(rows.map(node => node.contents.slice(1).map(part => part.text)));
+    assert.equal(counts['ยังแพ็กไม่เสร็จ'], '0');
+    assert.equal(counts['มีปัญหา / ของหมด'], '1');
+    assert.equal(counts['ออเดอร์ทั้งหมด'], '611');
+    assert.match(JSON.stringify(body), /590 จาก 591 ออเดอร์/);
+    const [link] = detailLinks(reply);
+    assert.equal(link.contents[0].text, 'ดู 1 ออเดอร์ที่ต้องติดตาม ›');
+    const snapshot = store.shippingReport(new URL(link.action.uri).hash.slice(1));
+    assert.deepEqual(snapshot.orders.items.b2c.map(item => item.orderNo), ['SO611']);
+  }
+});
 
 test('monitor questions bind the local default period and honor explicit dates even when AI selects a different tool', async () => {
   for (const [question, period] of [
@@ -65,22 +98,22 @@ test('monitor defaults to today in Bangkok and reads a requested date on its own
   const { requested, ask } = setup(t);
   const overview = await ask('มอนิเตอร์ออเดอร์');
   assert.deepEqual(requested, [dates[0]]);
-  assert.match(overview.text, /กำหนดส่งวันนี้ · 08\/12\/2026/);
-  assert.doesNotMatch(overview.text, /07\/12\/2026|06\/12\/2026/);
+  assert.match(overview.message.contents.header.contents[2].contents[1].text, /วันที่ 08\/12\/2026/);
+  assert.doesNotMatch(JSON.stringify(overview.message), /07\/12\/2026|06\/12\/2026/);
   requested.length = 0;
   const selected = await ask('มอนิเตอร์ออเดอร์วันที่ 17/12/2026');
   assert.deepEqual(requested, ['2026-12-17']);
-  assert.match(selected.text, /กำหนดส่ง 17\/12\/2026/);
+  assert.match(selected.text, /มอนิเตอร์ออเดอร์วันที่ 17\/12\/2026/);
   assert.doesNotMatch(selected.text, /08\/12\/2026|14:00/);
 });
 
 test('the monitor button and the scheduled shipping monitor Quick Reply both default to today', async t => {
   const { store, requested, ask } = setup(t), group = store.group(groupId);
   const reply = addQuickReplies(helpReply(store, group), store, group);
-  const card = reply.message.contents.footer.contents.find(node => node.action?.label === 'มอนิเตอร์ออเดอร์');
+  const card = reply.message.contents.footer.contents.find(node => node.action?.label === 'ความคืบหน้าแพ็ควันนี้');
   const cardChoice = choiceByKey(store.botAction(card.action.data, groupId));
   const overview = await ask(cardChoice.command);
-  assert.equal(overview.message.contents.header.contents[1].text, '📋 มอนิเตอร์ออเดอร์');
+  assert.equal(overview.message.contents.header.contents[1].text, 'มอนิเตอร์ออเดอร์');
   assert.deepEqual(requested, [dates[0]]);
   requested.length = 0;
   const quick = reply.message.quickReply.items.find(item => item.action.label === '📦 Order').action;
@@ -98,35 +131,19 @@ test('the monitor button and the scheduled shipping monitor Quick Reply both def
   assert.deepEqual(requested, [dates[1], '2026-12-17']);
 });
 
-const round = (date, extra = {}) => ({ date, total: 18, cancelled: 0, packed: 18, unpacked: 0,
-  awaitingShipment: 18, complete: 0, attention: 0, problems: 0, returns: 0, unknown: 0, ...extra });
-
-test('today and yesterday stay visible even when packed and the older completed round is hidden', () => {
-  const reply = overviewReply([round(dates[0], { total: 8, packed: 2, unpacked: 6 }), round(dates[1]), round(dates[2])]);
-  assert.equal(reply.view.sections.length, 2);
-  assert.equal(reply.view.variables.total, '26');
-  assert.deepEqual(reply.view.sections.map(section => section.date), dates.slice(0, 2));
-  assert.match(reply.text, /08\/12\/2026/);
-  assert.match(reply.text, /เมื่อวาน.*07\/12\/2026/);
-  assert.doesNotMatch(reply.text, /06\/12\/2026/);
-  const complete = overviewReply(dates.map(date => round(date)));
-  assert.equal(complete.view.sections.length, 2);
-  assert.equal(complete.view.variables.total, '36');
-});
-
-test('past unpacked, problem and unknown orders stay visible with correct day labels and AI totals', () => {
-  for (const pending of [{ unpacked: 1 }, { problems: 1 }, { unknown: 1 }]) {
-    const reply = overviewReply([round(dates[0], { total: 8 }), round(dates[1]), round(dates[2], { total: 23, ...pending })]);
-    assert.equal(reply.view.sections.length, 3);
-    assert.match(reply.view.sections[2].heading, /สองวันก่อน.*06\/12\/2026/);
-    assert.match(reply.text, /07\/12\/2026/);
-    assert.equal(reply.view.variables.total, '49');
-    const spec = presentationSpec(reply, 'overview');
-    const generated = applyPresentation(reply, 'overview', { title: spec.titles[0], summaryTemplate: spec.templates[0], density: 'compact',
-      sectionOrder: spec.sections.map(section => section.id), rowOrder: spec.sections.flatMap(section => section.rows) });
-    assert.equal(generated.view.sections.length, 3);
-    assert.match(generated.text, /07\/12\/2026/);
-    assert.match(generated.text, /49/);
+test('monitor history only hides a completed third day, retaining problem and unknown statuses', async t => {
+  const { shipx, store } = setup(t);
+  for (const status of [2005, 2002, 3003, 3004, 3000, 9999]) {
+    shipx.ordersDueForShipping = async (_, date) => [{ orderId: 55, status: date === dates[2] ? status : 2005 }];
+    const reply = await answerCommand({ store, shipx, groupId, text: 'มอนิเตอร์ออเดอร์ย้อนหลัง 3 วัน' });
+    const cards = reply.message.contents.contents;
+    assert.equal(cards.length, status === 2005 ? 2 : 3);
+    cards.forEach((bubble, i) => {
+      assert.equal(bubble.header.contents[1].text, 'มอนิเตอร์ออเดอร์');
+      assert.equal(bubble.header.contents[2].contents[1].text, 'วันที่ ' + dates[i].split('-').reverse().join('/'));
+      assert.equal(bubble.header.contents[0].contents[1].text, store.group(groupId).company_name);
+      assert.equal(bubble.footer.contents.at(-1).text, store.group(groupId).company_name + ' x APF');
+    });
   }
 });
 
@@ -160,18 +177,14 @@ test('shipping dates at the start of a new Bangkok calendar year may still be in
   assert.equal(day.total, 1);
 });
 
-test('monitor cards link every pending round after AI layout using the same verified order data', async t => {
-  const { store, requested, shipx } = setup(t);
-  const reply = await answerCommand({ store, shipx, groupId, text: 'มอนิเตอร์ออเดอร์ย้อนหลัง 3 วัน', present: async (card, { type }) => {
-    const spec = presentationSpec(card, type);
-    return { outcome: 'generated', reply: applyPresentation(card, type, { title: spec.titles[0], summaryTemplate: spec.templates[0], density: 'compact',
-      sectionOrder: spec.sections.map(section => section.id), rowOrder: spec.sections.flatMap(section => section.rows) }) };
-  } });
+test('monitor history links every pending round using the same verified order data', async t => {
+  const { store, requested, ask } = setup(t);
+  const reply = await ask('มอนิเตอร์ออเดอร์ย้อนหลัง 3 วัน');
   const links = detailLinks(reply);
   assert.equal(links.length, 3);
   assert.equal(requested.length, 3, 'links must reuse the three original order-list requests');
   links.forEach((link, index) => {
-    assert.match(link.text, /ดูออเดอร์ที่ยังไม่แพ็ค \(1\)/);
+    assert.match(link.contents[0].text, /ดู 1 ออเดอร์ที่ยังแพ็กไม่เสร็จ/);
     const token = new URL(link.action.uri).hash.slice(1), snapshot = store.shippingReport(token);
     assert.equal(snapshot.day, dates[index]);
     assert.equal(snapshot.companyId, 101);
@@ -187,10 +200,10 @@ test('monitor cards link every pending round after AI layout using the same veri
 test('one detail link contains both unpacked and unrecognized orders on the requested shipping date', async t => {
   const { store, ask } = setup(t, [2002, 9999, 2005]);
   const reply = await ask('มอนิเตอร์ออเดอร์ 07/12/2026');
-  assert.match(reply.text, /ต้องตรวจเพิ่ม: 1/);
+  assert.match(reply.text, /ยังตรวจสถานะไม่ได้: 1/);
   const links = detailLinks(reply);
   assert.equal(links.length, 1);
-  assert.match(links[0].text, /ดูออเดอร์ที่ต้องติดตาม \(2\)/);
+  assert.match(links[0].contents[0].text, /ดู 2 ออเดอร์ที่ต้องติดตาม/);
   const token = new URL(links[0].action.uri).hash.slice(1);
   const { app, worker } = await createApp({ config: { demo: true, origin: 'https://bot.example.test', adminPassword: 'synthetic-admin-password', shippingDateIsDueDate: true }, store, shipx: {}, line: {} });
   const server = app.listen(0, '127.0.0.1'); await new Promise(resolve => server.once('listening', resolve));
@@ -211,9 +224,9 @@ test('one detail link contains both unpacked and unrecognized orders on the requ
 test('the monitor shows a detail link even when there are no unpacked orders', async t => {
   const { store, ask } = setup(t, [9999, 3000]);
   const reply = await ask('มอนิเตอร์ออเดอร์');
-  assert.match(reply.text, /ยังไม่แพ็ค: 0/);
+  assert.match(reply.text, /ยังแพ็คไม่เสร็จ: 0/);
   const [link] = detailLinks(reply);
-  assert.match(link.text, /ดูออเดอร์ที่ต้องติดตาม \(2\)/);
+  assert.match(link.contents[0].text, /ดู 2 ออเดอร์ที่ต้องติดตาม/);
   const snapshot = store.shippingReport(new URL(link.action.uri).hash.slice(1));
   assert.equal(snapshot.orders.items.b2c[0].stage, 'unknown');
   assert.equal(snapshot.orders.items.b2b[0].status, 'รอยืนยันการยกเลิก');
@@ -222,15 +235,15 @@ test('the monitor shows a detail link even when there are no unpacked orders', a
 test('aggregate-only monitor data shows a retry note rather than a misleading or partial details link', async t => {
   const { store } = setup(t);
   const reply = await answerCommand({ store, groupId, text: 'มอนิเตอร์ออเดอร์วันนี้',
-    shipx: { config: { origin: 'https://bot.example.test' }, orderOverview: async () => [round(dates[0], { total: 8, packed: 2, unpacked: 6 })] } });
+    shipx: { config: { origin: 'https://bot.example.test' }, shippingProgress: async () => ({ date: dates[0], scheduled: 8, due: 8, packed: 2, packedPercent: 25, toPack: 6, unknown: 0, cancelled: 0, readyToShip: 2, shipped: 0 }) } });
   assert.equal(detailLinks(reply).length, 0);
   assert.match(JSON.stringify(reply.message), /รายการออเดอร์ยังไม่พร้อม/);
   assert.equal(store.db.prepare('SELECT COUNT(*) n FROM shipping_reports').get().n, 0);
 });
 
 test('an in-flight monitor mapping change prevents creating any customer details links', async t => {
-  const { store, shipx } = setup(t), original = shipx.orderOverview.bind(shipx);
-  shipx.orderOverview = async (...args) => {
+  const { store, shipx } = setup(t), original = shipx.shippingProgress.bind(shipx);
+  shipx.shippingProgress = async (...args) => {
     const reports = await original(...args), group = store.group(groupId);
     store.mapGroup(groupId, { companyId: 202, active: true, orderEnabled: true, reportEnabled: true, name: group.name, revision: group.revision }, 'admin');
     return reports;

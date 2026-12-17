@@ -2,7 +2,7 @@
 // LINE's native renderer can differ; also verify the JSON in LINE Flex Simulator.
 const { mkdirSync, writeFileSync } = require('node:fs');
 const { ShipXClient } = require('../src/shipx');
-const { orderReply, stockReply, shippingReply, overviewReply, salesReply, dailyShippedReply, shippingFollowUpReply } = require('../src/replies');
+const { orderReply, stockReply, shippingReply, salesReply, dailyShippedReply, shippingFollowUpReply } = require('../src/replies');
 const { shippingReportPage } = require('../src/shipping-report');
 const { persona } = require('../src/conversation');
 const { applyPresentation, presentationSpec } = require('../src/ai-response');
@@ -41,13 +41,12 @@ async function main() {
     stockReply((await shipx.findStock(101,'SKU001')).stock),
     shippingReply(report),
     shippingReply(report,true,'16:00'),
-    overviewReply(await shipx.orderOverview(101,3,now)),
     salesReply(await shipx.salesReport(101,1,now)),
   ];
   const useAIPlan = process.argv.includes('--ai-plan');
   const summaryOnly = process.argv.includes('--shipped-summary');
   if (useAIPlan) samples=samples.map((reply,i)=>{
-    const type=['order','stock','shipping','shipping_issues','overview','sales'][i], spec=presentationSpec(reply,type);
+    const type=['order','stock','shipping','shipping_issues','sales'][i], spec=presentationSpec(reply,type);
     return applyPresentation(reply,type,{
       title:spec.titles[0],summaryTemplate:spec.templates[0],density:'compact',
       sectionOrder:spec.sections.map(s=>s.id),rowOrder:spec.sections.flatMap(s=>s.rows),
@@ -62,13 +61,13 @@ async function main() {
   if (compactOnly) {
     const { Store } = require('../src/store'), { addChoices } = require('../src/menus');
     const store = new Store(':memory:'); store.seedDemo();
-    const overview = overviewReply([{ date: '2026-11-30', total: 127, cancelled: 5, packed: 100, unpacked: 20, problems: 2, returns: 0, unknown: 0, attention: 2, awaitingShipment: 10 }]);
-    addChoices(overview, store, store.group('C' + '1'.repeat(32)), ['orders', 'packing', 'delivery'], true);
+    const monitor = shippingReply(report);
+    addChoices(monitor, store, store.group('C' + '1'.repeat(32)), ['packing', 'delivery'], true);
     const link = `https://example.test/shipping-orders#${'1'.repeat(64)}`;
     messages = [
       shippingFollowUpReply({ b2c: [], b2b: [], unknown: [] }, '2026-11-30', '15:00').message,
       dailyShippedReply({ date: '2026-11-30', shopee: 10, tiktok: 2, total: 12, lazada: 0, express: 0, b2b: 0 }, 'SIAMPRESS Co., LTD', '15:00', 'http://localhost:3204', link).message,
-      overview.message,
+      monitor.message,
     ];
     store.close();
   }

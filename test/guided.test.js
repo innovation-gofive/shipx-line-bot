@@ -8,7 +8,7 @@ const { parseCommand } = require('../src/intent');
 const { answerCommand } = require('../src/bot');
 const { conversationReply } = require('../src/conversation');
 const { helpReply, choiceByKey } = require('../src/menus');
-const { orderReply, overviewReply, dailyShippedReply } = require('../src/replies');
+const { orderReply, shippingReply, dailyShippedReply } = require('../src/replies');
 const { presentationSpec, applyPresentation } = require('../src/ai-response');
 const { createApp } = require('../src/app');
 const { createNotifications } = require('../src/notifications');
@@ -36,9 +36,9 @@ test('greetings with names and compliments are friendly, company-scoped and ment
 test('help has exactly three authorized actions and action tokens cannot cross company/group or revision', async t => {
   const store = setup(t), group = store.group(groupId), reply = helpReply(store, group);
   const buttons = reply.message.contents.footer.contents.filter(c => c.type === 'button');
-  assert.deepEqual(buttons.map(b=>b.action.label), ['มอนิเตอร์ออเดอร์','ภาพรวมสต็อก','รายงานการจัดส่ง']);
+  assert.deepEqual(buttons.map(b=>b.action.label), ['ความคืบหน้าแพ็ควันนี้','ภาพรวมสต็อก','รายงานการจัดส่ง']);
   const data = buttons[0].action.data;
-  assert.equal(store.botAction(data, groupId), 'orders');
+  assert.equal(store.botAction(data, groupId), 'orders_today');
   assert.equal(store.botAction(data, otherGroupId), null);
   assert.equal(store.botAction(data, groupId, Date.now()+86400001), null);
   store.mapGroup(groupId,{companyId:101,active:true,orderEnabled:true,stockEnabled:true,reportEnabled:true,name:'edited',revision:group.revision},'admin');
@@ -123,11 +123,11 @@ test('status colour survives AI layout and daily cards hide zero channels while 
   assert.match(card.text,/Total: 6/);
 });
 
-test('overview displays every mutually exclusive bucket and reconciles the 117-order example', () => {
-  const reply=overviewReply([{date:'2026-11-23',total:117,cancelled:0,unpacked:35,awaitingShipment:1,complete:80,attention:0,unknown:1,pendingStatuses:[]}]);
-  assert.match(reply.text,/แพ็คแล้ว: 81/); assert.match(reply.text,/ต้องตรวจเพิ่ม: 1/);
-  const day=reply.view.sections[0].rows;
-  assert.equal(day.reduce((n,[,v])=>n+Number(v),0),117);
+test('monitor reconciles the 117-order example without counting packed orders twice', () => {
+  const reply = shippingReply({date:'2026-11-23',scheduled:117,due:117,cancelled:0,toPack:35,readyToShip:1,shipped:80,packed:81,packedPercent:69.2,unknown:1});
+  assert.match(reply.text,/แพ็คแล้ว 81 จาก 117/); assert.match(reply.text,/ยังตรวจสถานะไม่ได้: 1/);
+  const rows = reply.view.sections[0].rows.filter(([label]) => label !== 'ออเดอร์ตามกำหนดส่งทั้งหมด');
+  assert.equal(rows.reduce((n,[,v])=>n+Number(v),0),117);
 });
 
 test('09:00 reorder schedules are opt-in, independent per group and survive a scheduler restart', async t => {
@@ -168,7 +168,7 @@ test('signed LINE postbacks work without a mention but forged/copied actions and
     {webhookEventId:'greeting',timestamp:Date.now(),replyToken:'greeting',type:'message',source:{type:'group',groupId},message:{type:'text',text:'สวัสดี'}}]});
   const response=await fetch(`http://127.0.0.1:${server.address().port}/webhook`,{method:'POST',headers:{'Content-Type':'application/json','X-Line-Signature':createHmac('sha256',config.lineSecret).update(body).digest('base64')},body});
   assert.equal(response.status,200);await worker.tick();assert.equal(sent.length,1);assert.equal(sent[0].type,'flex');
-  assert(store.audits().some(row=>row.question==='[กดการ์ด] มอนิเตอร์ออเดอร์'));
+  assert(store.audits().some(row=>row.question==='[กดการ์ด] ความคืบหน้าแพ็ควันนี้'));
   const queued=JSON.stringify({events:[event('revoked-in-queue',groupId,data)]});
   const accepted=await fetch(`http://127.0.0.1:${server.address().port}/webhook`,{method:'POST',headers:{'Content-Type':'application/json','X-Line-Signature':createHmac('sha256',config.lineSecret).update(queued).digest('base64')},body:queued});
   assert.equal(accepted.status,200);

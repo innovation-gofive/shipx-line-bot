@@ -3,8 +3,7 @@ const { permittedCapabilities } = require('./capabilities');
 const { TIMELINE_MAX_PAGES } = require('./order-timeline');
 const packingToday = 'วันนี้ต้องส่งกี่ออเดอร์ แพ็คแล้วเท่าไหร่';
 const choices = [
-  { key: 'orders', label: 'มอนิเตอร์ออเดอร์', command: 'มอนิเตอร์ออเดอร์', permission: 'report_enabled' },
-  { key: 'orders_today', label: 'มอนิเตอร์ออเดอร์วันนี้', command: packingToday, permission: 'report_enabled' },
+  { key: 'orders_today', label: 'ความคืบหน้าแพ็ควันนี้', command: packingToday, permission: 'report_enabled' },
   { key: 'stock', label: 'ภาพรวมสต็อก', command: 'ภาพรวมสต็อก', permission: 'stock_enabled' },
   { key: 'delivery', label: 'รายงานการจัดส่ง', command: 'รายงานการจัดส่งวันนี้', permission: 'report_enabled' },
   { key: 'reorder', label: 'สินค้าใกล้หมด', command: 'สต็อกไหนถึงจุด reorder', permission: 'stock_enabled' },
@@ -12,7 +11,7 @@ const choices = [
   { key: 'help', label: 'ตัวอย่างคำถาม', command: 'help', permission: null },
   { key: 'order_help', label: 'วิธีเช็กออเดอร์', command: 'วิธีเช็กออเดอร์', permission: 'order_enabled' },
 ];
-function addChoices(reply, store, group, keys = ['orders', 'stock', 'delivery'], compact = false) {
+function addChoices(reply, store, group, keys = ['orders_today', 'stock', 'delivery'], compact = false) {
   if (reply.message.contents.type === 'carousel') return reply;
   const enabled = choices.filter(c => keys.includes(c.key) && group[c.permission]);
   const buttons = enabled.map((choice, index) => ({
@@ -35,7 +34,7 @@ function questionExamplesReply(store, group) {
   const examples = {
     order_enabled: ['Shiny สถานะออเดอร์ SO001', 'Shiny ขอไทม์ไลน์ออเดอร์ SO001'],
     stock_enabled: ['Shiny ภาพรวมสต็อก', 'Shiny เช็กสต็อก SKU001', 'Shiny สต็อกไหนถึงจุด Reorder'],
-    report_enabled: ['Shiny มอนิเตอร์ออเดอร์', 'Shiny มอนิเตอร์ออเดอร์วันนี้', 'Shiny วันนี้ต้องส่งกี่ออเดอร์ แพ็คแล้วเท่าไหร่', 'Shiny รายงานการจัดส่งวันนี้', 'Shiny รายงานยอดขายวันนี้'],
+    report_enabled: ['Shiny มอนิเตอร์ออเดอร์วันนี้', 'Shiny วันนี้ต้องส่งกี่ออเดอร์ แพ็คแล้วเท่าไหร่', 'Shiny รายงานการจัดส่งวันนี้', 'Shiny รายงานยอดขายวันนี้'],
   };
   const allowed = permittedCapabilities(group);
   const reply = card('📘 ตัวอย่างคำถาม', 'เรียก Shiny แล้วพิมพ์ตามตัวอย่างได้เลยจ้าาา',
@@ -55,6 +54,8 @@ const choiceByKey = key => {
     } catch { /* Invalid server-side action is not executable. */ }
     return null;
   }
+  // Existing LINE messages can still submit the retired action.
+  if (key === 'orders') key = 'orders_today';
   const page = /^reorder:([1-9]\d{0,2})$/.exec(key || '');
   return page ? { ...choices.find(c => c.key === 'reorder'), page: Number(page[1]) } : choices.find(c => c.key === key);
 };
@@ -76,9 +77,8 @@ function relatedChoices(type) {
   if (type === 'stock_overview') return ['reorder'];
   if (type === 'stock_reorder') return ['stock'];
   if (type === 'stock') return ['stock', 'reorder'];
-  if (type === 'overview') return ['packing', 'delivery'];
-  if (type === 'daily_shipped') return ['orders', 'packing'];
-  return ['orders', 'packing', 'delivery'];
+  if (type === 'daily_shipped') return ['packing'];
+  return ['packing', 'delivery'];
 }
 
 const quickChoices = [

@@ -129,7 +129,7 @@ const toolsByType = {
   stock: ['lookup_sellable_stock', 'Read sellable quantity for one SKU.'],
   stock_overview: ['get_stock_overview', 'Read company-scoped sellable stock overview and number of SKUs needing replenishment.'],
   stock_reorder: ['get_reorder_stock', 'Read SKUs with sellable quantity at or below the ShipX reorder point.'],
-  overview: ['get_order_overview', 'Monitor orders by scheduled ShippingDate in Asia/Bangkok. Use today if no date is requested. Include cancelled, packed, unpacked, problem and unrecognized status counts.'],
+  overview: ['get_order_overview', 'Monitor orders by scheduled ShippingDate using the three Bangkok OrderDate calendar days ending on each requested date. Use today if no date is requested. Include cancelled, packed, unpacked, problem and unrecognized status counts.'],
   sales: ['get_sales_report', 'Read sales totals for the requested period.'],
   shipping: ['get_shipping_progress', 'Report packing progress for the selected ShippingDate and OrderDate within the three Bangkok calendar days ending on that date.'],
   shipping_issues: ['get_shipping_issues', 'Find scheduled-shipping orders that are not packed or have an issue and need attention before shipping.'],
