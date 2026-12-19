@@ -4,7 +4,7 @@ const { parseCommand, interpret, createClassifier, HELP } = require('./intent');
 const { createPresenter } = require('./ai-response');
 const { orderReply, orderTimelineReply, addShippingIssuesLink, addCompanyHeader, stockReply, salesReply, shippingReply, dailyShippedReply, stockOverviewReply, handoffReply, adminRequestReply } = require('./replies');
 const { shippedReportLink, shippingIssuesLink } = require('./shipping-report');
-const { helpReply, questionExamplesReply, addChoices, addTimelineNavigation, choiceByKey, relatedChoices, addQuickReplies } = require('./menus');
+const { helpReply, questionExamplesReply, choiceByKey, addRelatedActions, addQuickReplies } = require('./menus');
 const { stockReportLink } = require('./stock-page');
 const { failureReason } = require('./service-error');
 const { NOTIFICATION_TIME_ZONE } = require('./notification-time');
@@ -28,12 +28,13 @@ const features = {
   daily_shipped: { permission: 'report_enabled', action: 'report.daily_shipped', endpoint: SHIPPING_HISTORY_ENDPOINT, label: 'ดูรายงานจัดส่งรายวัน' },
 };
 function active(group) { return !!(group?.active && group.bot_present && group.company_id); }
-async function answerCommand({ store, shipx, groupId, text, actor = null, question, classify = null, present = null, chat = null, actionPage = 0, escalate = false, requestId = null, quickReplyEnabled = false, shippingReports = null }) {
+async function answerCommand({ store, shipx, groupId, text, actor = null, question, classify = null, present = null, chat = null, actionPage = 0, comparison, escalate = false, requestId = null, quickReplyEnabled = false, shippingReports = null }) {
   const group = store.group(groupId);
   const audit = { actor, groupId, companyId: group?.company_id || null, action: 'bot.request',
     question: redactCredentials(String(question ?? text ?? '')).slice(0, 450).toWellFormed() };
+  let assetOrigin;
   const complete = reply => {
-    addCompanyHeader(reply, group?.company_name);
+    addCompanyHeader(reply, group?.company_name, assetOrigin);
     return { ...(quickReplyEnabled ? addQuickReplies(reply, store, group) : reply), revision: group?.revision };
   };
   const plain = text => complete({ text });
@@ -97,7 +98,7 @@ async function answerCommand({ store, shipx, groupId, text, actor = null, questi
     store.audit({ ...audit, action: 'ai.command', endpoint: '/v1/responses', outcome: selected ? 'selected' : 'fallback', reference: Object.hasOwn(features, selected) ? selected : null, detail: selected ? null : 'response_not_verified' });
     return selected;
   } : null;
-  const command = await interpret(text, planner, enabledTypes);
+  const command = comparison ? { type: 'sales', days: comparison.days } : await interpret(text, planner, enabledTypes);
   if (command.type === 'help') {
     const explicitHelp = !text.trim() || /^(?:help|วิธีใช้|ช่วยเหลือ)$/i.test(text.trim());
     store.audit({ ...audit, outcome: explicitHelp ? 'help' : 'conversation_fallback' });
@@ -120,7 +121,7 @@ async function answerCommand({ store, shipx, groupId, text, actor = null, questi
     return plain(fallbackConversation(group, feature.label));
   }
   if (!stillAllowed()) return changed();
-  let reply, outcome, issuesReport, history, deferred = false, configurationRequired = false, accessUnavailable = false;
+  let reply, outcome, issuesReport, history, salesPeriod, deferred = false, configurationRequired = false, accessUnavailable = false;
   audit.endpoint = feature.endpoint;
   const selectedDay = command.date ? new Date(`${command.date}T00:00:00+07:00`) : undefined;
   try {
@@ -179,7 +180,16 @@ async function answerCommand({ store, shipx, groupId, text, actor = null, questi
       }
     } else if (command.type === 'sales') {
       const now = new Date(), offset = command.offset || 0;
-      reply = salesReply(await shipx.salesReport(group.company_id, command.days, now, offset));
+      if (comparison) {
+        const end = new Date(comparison.to + 'T12:00:00+07:00');
+        const prior = new Date(end.getTime() - command.days * 86400000);
+        const [current, previous] = await Promise.all([end, prior].map(date => shipx.salesReport(group.company_id, command.days, date)));
+        reply = salesReply(current, previous);
+      } else {
+        const report = await shipx.salesReport(group.company_id, command.days, now, offset);
+        salesPeriod = { days: command.days, to: report.to };
+        reply = salesReply(report);
+      }
       outcome = 'success';
     }
   } catch (error) {
@@ -190,12 +200,13 @@ async function answerCommand({ store, shipx, groupId, text, actor = null, questi
     audit.detail = failureReason(error);
   }
   if (!stillAllowed()) return changed();
+  if (reply || history) assetOrigin = shipx?.config?.origin;
   if (reply?.view && group.company_name) {
     reply.view.footerLabel = group.company_name;
     const footer = reply.message.contents.footer.contents.at(-1);
     if (footer?.type === 'text') footer.text = group.company_name;
   }
-  if (reply && present && !deferred) {
+  if (reply && present && !deferred && !comparison) {
     try {
       const composed = await present(reply, { type: command.type === 'overview' ? 'shipping' : command.type, canContinue: stillAllowed });
       if (!stillAllowed()) return changed();
@@ -208,11 +219,11 @@ async function answerCommand({ store, shipx, groupId, text, actor = null, questi
   if (!stillAllowed()) return changed();
   store.audit({ ...audit, outcome });
   const attachDetails = (card, report) => {
-    const includeReview = command.type === 'overview';
+    const isMonitor = command.type !== 'shipping_issues';
     const now = Date.now();
-    const url = shippingIssuesLink(store, group, includeReview ? { ...report, basis: 'shipping_date' } : report,
-      bangkokTime.format(new Date(now)), shipx.config?.origin, now, 'reply', command.type === 'shipping' ? 'unpacked' : 'all');
-    return addShippingIssuesLink(card, url, includeReview);
+    const url = shippingIssuesLink(store, group, isMonitor ? { ...report, basis: 'shipping_date' } : report,
+      bangkokTime.format(new Date(now)), shipx.config?.origin, now, 'reply', 'all');
+    return addShippingIssuesLink(card, url);
   };
   if (history) {
     const cards = history.map(day => attachDetails(shippingReply(day, false, null, shipx.config?.origin), day));
@@ -223,8 +234,7 @@ async function answerCommand({ store, shipx, groupId, text, actor = null, questi
   if (reply) {
     if (deferred) return { ...reply, revision: group.revision };
     if (issuesReport) attachDetails(reply, issuesReport);
-    if (command.type === 'order_timeline') addTimelineNavigation(reply, store, group, command.reference);
-    return complete(addChoices(reply, store, group, relatedChoices(command.type), true));
+    return complete(addRelatedActions(reply, store, group, command, salesPeriod));
   }
   if (configurationRequired) return handoff('configuration_required', audit.detail);
   if (accessUnavailable) return handoff('company_access_not_verified',audit.detail);
@@ -250,8 +260,9 @@ function createWorker({ config, store, shipx, line, shippingReports = null, clas
     }
     if (event.type !== 'message' || typeof event.command !== 'string' || !event.replyToken) return;
     // Mapping or permissions may change while this postback is waiting in the queue.
+    let selection;
     if (event.actionToken) {
-      const selection = choiceByKey(store.botAction(event.actionToken, groupId));
+      selection = choiceByKey(store.botAction(event.actionToken, groupId));
       if (!selection || selection.command !== event.command || (selection.page || 0) !== (event.actionPage || 0)) return;
     }
     const now = Date.now();
@@ -264,7 +275,7 @@ function createWorker({ config, store, shipx, line, shippingReports = null, clas
     limits.set(groupId, bucket);
     for (const [key, item] of limits) if (now - item.start > 120000) limits.delete(key);
     if (++bucket.count > 20) { store.audit({ groupId, action: 'bot.request', outcome: 'rate_limited' }); return; }
-    const result = await answerCommand({ store, shipx, shippingReports, chat, groupId, text: event.command, actionPage: event.actionPage, question: event.question, actor: event.source.userId || null, classify, present, escalate:true, requestId:event.webhookEventId, quickReplyEnabled: !event.actionToken });
+    const result = await answerCommand({ store, shipx, shippingReports, chat, groupId, text: event.command, actionPage: event.actionPage, comparison: selection?.comparison, question: event.question, actor: event.source.userId || null, classify: selection ? null : classify, present, escalate:true, requestId:event.webhookEventId, quickReplyEnabled: !event.actionToken });
     const latest = store.group(groupId);
     if (latest?.revision !== result.revision) return;
     if (Date.now() - receivedAt >= 50000 || Date.now() - event.timestamp >= 55000) {

@@ -88,7 +88,7 @@ test('Order monitor renders the branded progress bar and only links a reconciled
     assert.equal(header.background.type, 'linearGradient');
     assert.equal(header.contents[0].contents[1].text, store.group(groupId).company_name);
     assert.equal(footer.contents.at(-1).text, store.group(groupId).company_name + ' x APF');
-    assert.equal(footer.contents[0].contents.filter(item => item.action.type === 'postback').length, 2);
+    assert.equal(footer.contents.length, 1);
     assert.equal(body.contents[0].contents[1].contents[0].contents[0].text, percent + '%');
     assert.equal(body.contents[1].contents[0].backgroundColor, color);
     const payload = JSON.stringify(reply.message.contents);

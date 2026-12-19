@@ -75,16 +75,14 @@ test('LINE Flex includes the company, nonzero channels, B2B and highlighted tota
   const { message } = dailyShippedReply(report, 'Ikigai', '18:00');
   assert.equal(message.type, 'flex');
   assert.match(message.altText, /11\/11\/2026.*Ikigai.*352/);
-  const [company, channels, total, note] = message.contents.body.contents;
-  assert.equal(company.text, 'Ikigai');
+  const [total, channels, note] = message.contents.body.contents;
+  assert.equal(message.contents.header.contents[1].text, 'รายงานการจัดส่ง');
   assert.deepEqual(channels.contents.filter(row => row.type === 'box').map(row => row.contents.map(cell => cell.text)), [
     ['Shopee', '120'], ['Lazada', '13'], ['TikTok', '215'], ['B2B', '4'],
   ]);
   assert.match(channels.contents.at(-1).text, /B2B รวม Express 1/);
-  assert.notEqual(total.backgroundColor, channels.backgroundColor);
-  const [totalLabel, totalValue] = total.contents[0].contents;
-  assert.equal(totalLabel.text, 'Total');
-  assert.equal(totalValue.text, '352');
+  const [totalValue] = total.contents;
+  assert.equal(totalValue.text, '352 ออเดอร์');
   assert.equal(totalValue.size, 'xxl');
   assert.equal(totalValue.weight, 'bold');
   assert.match(note.text, /18:00 น\./);
@@ -197,7 +195,7 @@ test('separate group schedules and notification kinds dedupe independently acros
   assert.match(daily[1].altText, /ยังไม่ได้จัดส่ง.*6 ออเดอร์/);
   assert.equal(daily.length, 2);
   const shippedLink = daily[0].contents.body.contents.find(component => component.action?.type === 'uri');
-  assert.equal(shippedLink.type, 'text');
+  assert.equal(shippedLink.type, 'box');
   const shippedSnapshot = store.shippingReport(new URL(shippedLink.action.uri).hash.slice(1), cutoff.getTime());
   assert.equal(shippedSnapshot.orders.kind, 'shipped');
   assert.equal(shippedSnapshot.orders.items.length, 352);

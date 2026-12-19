@@ -120,7 +120,7 @@ test('single-card vertical timelines cover every event newest first and navigati
   for (;;) {
     const reply = await answerCommand({ store, shipx, groupId, text: `order ${reference} timeline`, actionPage: page });
     assert.equal(reply.message.contents.type, 'bubble');
-    const rows = reply.message.contents.body.contents[3].contents;
+    const rows = reply.message.contents.body.contents[2].contents;
     assert(rows.length <= 10); total += rows.length;
     assert(Buffer.byteLength(JSON.stringify(reply.message.contents)) < 30000);
     assert.equal(presentationSpec(reply, 'order_timeline'), null);
@@ -146,9 +146,9 @@ test('one timeline card has connecting lines, one current-status summary and a s
     { status: 'สร้างออเดอร์แล้ว', timestamp: '2026-12-02T01:00:00Z' },
     { status: 'กำลังแพ็คสินค้า', timestamp: '2026-12-02T04:00:00Z' },
   ] }, 'ABC Logistics');
-  const body = reply.message.contents.body.contents, rows = body[3].contents;
+  const body = reply.message.contents.body.contents, rows = body[2].contents;
   assert.equal(reply.message.contents.type, 'bubble');
-  assert.equal(body[1].contents[0].text, 'ปัจจุบัน · กำลังแพ็คสินค้า');
+  assert.equal(body[0].contents[0].text, 'ปัจจุบัน · กำลังแพ็คสินค้า');
   assert.equal(rows[0].contents[1].contents[0].contents[0].text, 'กำลังแพ็คสินค้า');
   assert.equal(rows[1].contents[1].contents[0].contents[0].text, 'สร้างออเดอร์แล้ว');
   assert.equal(rows[0].contents[0].contents[0].backgroundColor, '#FFD02E');
@@ -219,28 +219,29 @@ test('issue-report HTTP links expire and revoke, independently of daily shipped 
   map({ reportEnabled: false }); assert.equal((await open(reply)).status, 404); assert.equal((await open(packing)).status, 404);
 });
 
-test('packing progress links contain exactly the unpacked total after AI layout, excluding unknown and ready orders', async t => {
+test('packing progress links include unpacked and review orders after AI layout, excluding ready orders', async t => {
   const { store } = setup(t), report = await issuesReport();
   let calls = 0;
   const reply = await answerCommand({ store, groupId, text: 'ความคืบหน้าแพ็ค',
     shipx: { config, shippingProgress: async companyId => { assert.equal(companyId, 101); calls++; return report; } },
     present: async (card, { type }) => ({ reply: generated(card, type), outcome: 'generated' }) });
   const link = reply.message.contents.body.contents.find(component => component.action?.type === 'uri');
-  assert.equal(link.contents[0].text, 'ดู 13 ออเดอร์ที่ยังแพ็กไม่เสร็จ ›');
+  assert.equal(link.contents[0].text, 'ดู 14 ออเดอร์ที่ต้องติดตาม ›');
   assert.equal(link.backgroundColor, '#064ECB');
   assert.equal(calls, 1);
   const token = new URL(link.action.uri).hash.slice(1), snapshot = store.shippingReport(token);
   const rows = Object.values(snapshot.orders.items).flat();
-  assert.equal(snapshot.orders.filter, 'unpacked');
+  assert.equal(snapshot.orders.basis, 'shipping_date');
   assert.equal(snapshot.day, report.date);
   assert.equal(snapshot.orders.orderDateFrom, '2026-11-30');
-  assert.equal(rows.length, report.toPack);
+  assert.equal(rows.length, report.toPack + report.unknown);
   assert(rows.some(row => row.orderNo === 'FOLLOW-13'));
-  assert(rows.every(row => row.stage === 'notReady'));
-  assert(!rows.some(row => ['FOLLOW-14', 'FOLLOW-15'].includes(row.orderNo)));
+  assert.equal(rows.filter(row => row.stage === 'notReady').length, report.toPack);
+  assert(rows.some(row => row.orderNo === 'FOLLOW-14' && row.stage === 'unknown'));
+  assert(!rows.some(row => row.orderNo === 'FOLLOW-15'));
   assert.doesNotMatch(JSON.stringify(snapshot), /PRIVATE/);
   const html = renderShippingReport(snapshot);
-  assert.match(html, /ออเดอร์ที่ยังแพ็คไม่เสร็จ/);
+  assert.match(html, /ออเดอร์ที่ต้องติดตาม/);
   assert.match(html, /ช่วงวันที่สั่ง 30\/11\/2026–02\/12\/2026/);
   assert.equal(store.shippingReport(token, Date.now() + 86400001), null);
 });

@@ -143,6 +143,8 @@ test('large replenishment reports show only three items and remain within LINE F
   const reorder = Array.from({ length: 8 }, (_, i) => ({ sku: 'SKU-' + i + 'X'.repeat(100), name: 'ชื่อสินค้า'.repeat(15), ready: 10, reorderPoint: 20, avgDay: 5, stockDays: 2, qtyToOrder: 50 }));
   const reply = stockOverviewReply({ totalSkus: 8, reorderSkus: 8, reorder, missingThresholdSkus: 0 }, true, 'Company');
   assert.equal(reply.view.sections.length, 3); assert.match(reply.text, /แสดงตัวอย่าง 3 จาก 8 SKU/);
-  assert(!reply.text.includes('SKU-3')); assert.match(reply.text, /อีก 5 รายการดูในลิงก์/);
+  assert(!reply.text.includes('SKU-3')); assert.doesNotMatch(reply.text, /ดูในลิงก์/);
+  const linked = stockOverviewReply({ totalSkus:8, reorderSkus:8, reorder, missingThresholdSkus:0 },true,'Company',0,'https://example.test/stock-details#example');
+  assert.match(linked.text,/อีก 5 รายการดูในลิงก์/);
   assert(Buffer.byteLength(JSON.stringify(reply.message.contents)) < 30000);
 });

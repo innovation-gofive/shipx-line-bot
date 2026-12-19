@@ -58,7 +58,7 @@ test('monitor and Order use the same new layout and keep a problem-only backlog 
   for (const reply of [typed, await ask(choiceByKey('orders_today').command), await ask(choiceByKey('orders').command)]) {
     const { header, body, footer } = reply.message.contents;
     assert.equal(header.background.type, 'linearGradient');
-    assert.deepEqual(footer.contents[0].contents.map(node => node.text), ['รายงานการจัดส่ง', 'ความคืบหน้าแพ็ค']);
+    assert.equal(footer.contents.length, 1);
     const rows = body.contents[2].contents.filter(node => node.type === 'box');
     const counts = Object.fromEntries(rows.map(node => node.contents.slice(1).map(part => part.text)));
     assert.equal(counts['ยังแพ็กไม่เสร็จ'], '0');
@@ -110,7 +110,7 @@ test('monitor defaults to today in Bangkok and reads a requested date on its own
 test('the monitor button and the scheduled shipping monitor Quick Reply both default to today', async t => {
   const { store, requested, ask } = setup(t), group = store.group(groupId);
   const reply = addQuickReplies(helpReply(store, group), store, group);
-  const card = reply.message.contents.footer.contents.find(node => node.action?.label === 'ความคืบหน้าแพ็ควันนี้');
+  const card = reply.message.contents.body.contents.find(node => node.action?.label === 'วันนี้แพ็กไปกี่ออเดอร์');
   const cardChoice = choiceByKey(store.botAction(card.action.data, groupId));
   const overview = await ask(cardChoice.command);
   assert.equal(overview.message.contents.header.contents[1].text, 'มอนิเตอร์ออเดอร์');

@@ -35,8 +35,8 @@ test('greetings with names and compliments are friendly, company-scoped and ment
 
 test('help has exactly three authorized actions and action tokens cannot cross company/group or revision', async t => {
   const store = setup(t), group = store.group(groupId), reply = helpReply(store, group);
-  const buttons = reply.message.contents.footer.contents.filter(c => c.type === 'button');
-  assert.deepEqual(buttons.map(b=>b.action.label), ['ความคืบหน้าแพ็ควันนี้','ภาพรวมสต็อก','รายงานการจัดส่ง']);
+  const buttons = reply.message.contents.body.contents.filter(c => c.type === 'button');
+  assert.deepEqual(buttons.map(b=>b.action.label), ['วันนี้แพ็กไปกี่ออเดอร์','มีสินค้าอะไรใกล้หมด','ขอรายงานจัดส่งวันนี้']);
   const data = buttons[0].action.data;
   assert.equal(store.botAction(data, groupId), 'orders_today');
   assert.equal(store.botAction(data, otherGroupId), null);
@@ -112,10 +112,10 @@ test('stock overview verifies catalog ownership and uses sellable quantity at th
 
 test('status colour survives AI layout and daily cards hide zero channels while retaining platform logos and total', () => {
   const reply=orderReply({orderNo:'SO001',status:'กำลังแพ็คสินค้า'},'Company A');
-  assert.equal(reply.message.contents.header.backgroundColor,'#F3E8FF');
+  assert(reply.message.contents.body.contents.some(node=>node.backgroundColor==='#F3E8FF'));
   const spec=presentationSpec(reply,'order');
   const rendered=applyPresentation(reply,'order',{title:spec.titles[0],summaryTemplate:spec.templates[0],density:'compact',sectionOrder:spec.sections.map(s=>s.id),rowOrder:spec.sections.flatMap(s=>s.rows)});
-  assert.equal(rendered.message.contents.header.backgroundColor,'#F3E8FF');
+  assert(rendered.message.contents.body.contents.some(node=>node.backgroundColor==='#F3E8FF'));
   const card=dailyShippedReply({date:'2026-11-23',shopee:3,lazada:0,tiktok:2,express:0,b2b:1,total:6},'Company A','18:00',config.origin);
   const str=JSON.stringify(card.message);
   assert(!str.includes('Lazada')); assert(!str.includes('Express (B2C)'));
@@ -162,7 +162,7 @@ test('signed LINE postbacks work without a mention but forged/copied actions and
   const {app,worker}=await createApp({config,store,shipx:new ShipXClient({demo:true}),line:{reply:async(_token,_text,message)=>sent.push(message)}});
   const server=app.listen(0,'127.0.0.1');await new Promise(r=>server.once('listening',r));
   t.after(async()=>{await worker.stop();await new Promise(r=>server.close(r));});
-  const data=helpReply(store,store.group(groupId)).message.contents.footer.contents.find(c=>c.type==='button').action.data;
+  const data=helpReply(store,store.group(groupId)).message.contents.body.contents.find(c=>c.type==='button').action.data;
   const event=(id,group,postback)=>({webhookEventId:id,timestamp:Date.now(),replyToken:id,type:'postback',source:{type:'group',groupId:group},postback:{data:postback}});
   const body=JSON.stringify({events:[event('copied',otherGroupId,data),event('forged',groupId,'shiny:invalid'),event('valid',groupId,data),
     {webhookEventId:'greeting',timestamp:Date.now(),replyToken:'greeting',type:'message',source:{type:'group',groupId},message:{type:'text',text:'สวัสดี'}}]});

@@ -141,7 +141,7 @@ class SupportDesk {
         url.searchParams.set('view','unanswered'); url.searchParams.set('case',item.id);
         reply = card(item.reason === 'customer_request' ? '📨 ลูกค้าฝากข้อความ' : '💬 คำถามรอ Admin', `${caseNumber(item.id)} · ${item.company_name}`,
           [{ rows:[['กลุ่มลูกค้า',item.group_name],['สาเหตุ',reasons[item.reason] || 'ต้องตรวจสอบเพิ่มเติม']],detail:item.question }],
-          'โปรดรับเรื่องในหน้า Admin และตอบลูกค้าในกลุ่ม LINE เดิม', undefined, undefined, 'SHINY · ADMIN DESK');
+          'โปรดรับเรื่องในหน้า Admin และตอบลูกค้าในกลุ่ม LINE เดิม', undefined, undefined, 'SHINY · ADMIN DESK', { admin:true, showSubtitleInHeader:true });
       } else {
         const meta = JSON.parse(job.metadata);
         if (!tokenStatus || tokenStatus.warning !== meta.warning || tokenStatus.expiresAt !== meta.expiresAt || (meta.error || null)!==(tokenStatus.automatic?.lastError || null)) {
@@ -150,9 +150,9 @@ class SupportDesk {
         url.searchParams.set('view','settings');
         const expiry = meta.expiresAt ? new Intl.DateTimeFormat('th-TH',{dateStyle:'medium',timeStyle:'short',timeZone:'Asia/Bangkok'}).format(meta.expiresAt) : 'ตรวจสอบในหน้าตั้งค่า';
         reply = card('🔑 ตรวจ Token ของ ShipX', meta.warning==='auto_error'?'ต่ออายุ Token อัตโนมัติไม่สำเร็จ':meta.warning==='expired'?'Token หมดอายุแล้ว':meta.warning==='unreadable'?'อ่าน Token ที่บันทึกไว้ไม่ได้':'Token จะหมดอายุภายใน 24 ชั่วโมง',
-          [{rows:[['วันหมดอายุ',expiry]]}], meta.warning==='auto_error'?'เปิดหน้าการเชื่อมต่อเพื่อตรวจข้อมูลแอป GoFive และการต่ออายุอัตโนมัติ':'เปิดหน้าการเชื่อมต่อเพื่อบันทึก Token ใหม่ โดยไม่ต้อง Redeploy',undefined,undefined,'SHINY · ADMIN DESK');
+          [{rows:[['วันหมดอายุ',expiry]]}], meta.warning==='auto_error'?'เปิดหน้าการเชื่อมต่อเพื่อตรวจข้อมูลแอป GoFive และการต่ออายุอัตโนมัติ':'เปิดหน้าการเชื่อมต่อเพื่อบันทึก Token ใหม่ โดยไม่ต้อง Redeploy',undefined,undefined,'SHINY · ADMIN DESK', { admin:true, hero:meta.warning === 'expired' ? 'Token หมดอายุ' : meta.warning === 'expiring' ? 'Token ใกล้หมดอายุ' : 'ตรวจการเชื่อมต่อ', color:'#B45309', background:'#FFF7E5' });
       }
-      reply.message.contents.footer.contents.unshift({type:'button',style:'primary',height:'sm',action:{type:'uri',label:'เปิดหน้า Admin',uri:url.href}});
+      reply.message.contents.footer.contents.unshift({type:'button',style:'primary',color:'#064ECB',height:'sm',action:{type:'uri',label:job.kind==='question'?'เปิดเคสนี้':'ตรวจการเชื่อมต่อ',uri:url.href}});
       this.db.prepare('UPDATE admin_alert_jobs SET target_group_id=?,attempts=attempts+1,next_attempt=? WHERE job_key=?')
         .run(settings.groupId, now + 60000 * (2 ** job.attempts), job.job_key);
       try {

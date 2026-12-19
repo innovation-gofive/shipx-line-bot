@@ -146,7 +146,7 @@ class ShippingScanQueue {
         const item = this.store.support.create({ requestId: `shipping-scan:${job.id}`, group, actor: job.actor, question: job.question || `รายงานจัดส่ง ${job.day}`, reason: 'upstream_error', endpoint: job.error_endpoint || SHIPPING_HISTORY_ENDPOINT, detail: job.error });
         reply = handoffReply(item.id, group.company_name, 'upstream_error');
       }
-      payload = addCompanyHeader(reply, group.company_name).message;
+      payload = addCompanyHeader(reply, group.company_name, this.config.origin).message;
       this.store.db.prepare('UPDATE shipping_scans SET payload=? WHERE id=?').run(JSON.stringify(payload), job.id);
     }
     try {

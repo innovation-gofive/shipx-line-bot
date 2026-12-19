@@ -36,7 +36,7 @@ test('company headers survive AI reconstruction and preserve status colours and 
       const spec = presentationSpec(reply, type);
       return { outcome: 'generated', reply: applyPresentation(reply, type, { title: spec.titles[0], summaryTemplate: spec.templates[0], density: 'compact', sectionOrder: spec.sections.map(section => section.id), rowOrder: spec.sections.flatMap(section => section.rows) }) };
     } });
-  check(reply.message, company); assert.equal(reply.message.contents.header.backgroundColor, '#F3E8FF');
+  check(reply.message, company); assert(reply.message.contents.body.contents.some(node=>node.backgroundColor==='#F3E8FF'));
   assert.match(reply.text, /กำลังแพ็คสินค้า/);
 });
 
@@ -71,7 +71,7 @@ test('a remapped group shows the new company while denied groups disclose no com
   const store = setup(t), original = store.group(groupId);
   store.mapGroup(groupId, { companyId: 202, active: true, orderEnabled: true, name: 'Group name', revision: original.revision }, 'admin');
   const reply = await answerCommand({ store, groupId, text: 'help', shipx: {} });
-  check(reply.message, store.group(groupId).company_name); assert(!reply.message.contents.header.contents[2].text.includes(original.company_name));
+  check(reply.message, store.group(groupId).company_name); assert(!JSON.stringify(reply.message.contents.header).includes(original.company_name));
   store.mapGroup(groupId, { companyId: 202, active: false, orderEnabled: true, name: 'Disabled', revision: store.group(groupId).revision }, 'admin');
   const denied = await answerCommand({ store, groupId, text: 'help', shipx: {} });
   assert.equal(denied.message, undefined);

@@ -140,6 +140,6 @@ test('HTTP queue and Admin destinations require login and CSRF; signed failures 
   const attention=await (await get('/api/admin/attention',{headers})).json();assert.equal(attention.counts.pending,0);assert(!JSON.stringify(attention).includes(config.shipxApiKey));
 });
 test('handoff cards have a clear human-support state and stay within LINE bubble payload size',()=>{
-  const reply=handoffReply(123,'Example company');assert.match(reply.text,/SH-000123/);assert.equal(reply.message.contents.header.backgroundColor,'#FFF1CF');
+  const reply=handoffReply(123,'Example company');assert.match(reply.text,/SH-000123/);assert.equal(reply.message.contents.header.background.type,'linearGradient');
   assert(Buffer.byteLength(JSON.stringify(reply.message.contents))<30000);
 });

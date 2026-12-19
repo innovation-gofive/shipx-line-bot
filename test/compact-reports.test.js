@@ -76,16 +76,14 @@ test('query shipping links open without enabling daily notifications, escape ord
   assert.equal((await open(link)).status, 404);
 });
 
-test('query shipping cards link to the exact verified snapshot and use small text follow-up actions', async t => {
+test('query shipping cards link to the exact verified snapshot without redundant follow-up actions', async t => {
   const store = new Store(':memory:'); store.seedDemo(); t.after(() => store.close());
   const report = { date: '2026-11-30', shopee: 1, lazada: 0, tiktok: 0, express: 0, b2b: 0, total: 1, orders: [{ orderNo: 'SENT-123', channel: 'shopee', type: 'B2C' }] };
   const reply = await answerCommand({ store, groupId, text: 'รายงานการจัดส่งวันนี้', shipx: { config, dailyShippedOrders: async () => report } });
   const action = reply.message.contents.body.contents.find(component => component.action?.type === 'uri');
-  assert.equal(action.type, 'text'); assert.equal(action.size, 'xs');
+  assert.equal(action.type, 'box'); assert.equal(action.backgroundColor, '#064ECB');
   const saved = store.shippingReport(new URL(action.action.uri).hash.slice(1));
   assert.deepEqual(saved.orders.items, report.orders);
   assert.doesNotMatch(JSON.stringify(reply.message), /SENT-123/);
-  const followUps = reply.message.contents.footer.contents[0].contents;
-  assert(followUps.every(component => component.type === 'text'));
-  assert.deepEqual(followUps.map(component => store.botAction(component.action.data, groupId)).sort(), ['packing']);
+  assert.equal(reply.message.contents.footer.contents.length, 1);
 });

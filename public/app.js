@@ -32,7 +32,9 @@ async function api(path, options = {}) {
 function shinyPortrait(className = '', alt = '') {
   return `<img class="shiny-portrait ${esc(className)}" src="/assets/shiny/shiny-profile-shipx.png" alt="${esc(alt)}" width="160" height="160" decoding="async">`;
 }
-function brand() { return `<div class="brand">${shinyPortrait('shiny-brand')}<div><div class="brand-name">Shiny<span class="muted">.</span></div><small>WORKS WITH SHIPX</small></div></div>`; }
+function brand() {
+  return `<div class="brand">${icon('box',36)}<div class="brand-name"><em>Shiny</em> × ShipX</div></div>`;
+}
 function login(error = '') {
   root.innerHTML = `<div class="login-layout"><section class="login-story">${brand()}<div><div class="eyebrow">CUSTOMER CONNECTIONS, UNDER CONTROL</div><h1>ทุกคำถามของลูกค้า<br>เชื่อมกับ <span>ShipX</span></h1><p>จัดการกลุ่ม LINE ของแต่ละบริษัท<br>ให้ลูกค้าติดตามสถานะ Order ได้อย่างมั่นใจ</p><div class="login-mascot">${shinyPortrait('shiny-login', 'น้อง Shiny ผู้ช่วยงานคลังจาก ShipX')}<div><span class="shiny-greeting">ให้ Shiny ช่วยดูแล 💛</span><p>ผู้ช่วยคนเก่งของทีม<br>เช็กออเดอร์ สต็อก และงานจัดส่ง</p></div></div><div class="flow-demo"><div class="flow-node">${icon('message',24)}LINE Group</div>${icon('arrow')}<div class="flow-node">${icon('shield',24)}Company scope</div>${icon('arrow')}<div class="flow-node">${icon('box',24)}ShipX Order</div></div></div><div class="login-story-foot">ONE COMPANY. ONE GROUP. THE RIGHT ACCESS.</div></section><section class="login-side"><div class="login-card"><div class="login-badge"><span class="dot"></span> SHIPX OPERATIONS WORKSPACE</div><h2>ยินดีต้อนรับกลับ</h2><p>เข้าสู่ระบบเพื่อจัดการ LINE Bot ของคุณ</p>${state.demo ? '<div class="demo-banner">โหมดตัวอย่าง • ไม่เชื่อมต่อ ShipX หรือส่งข้อความ LINE<br>ผู้ใช้ admin / รหัส shipx-demo-local-2026</div>' : ''}<form id="login-form"><div class="field"><label for="username">ชื่อผู้ใช้</label><input id="username" name="username" autocomplete="username" required maxlength="100" value="${state.demo ? 'admin' : ''}"></div><div class="field"><label for="password">รหัสผ่าน</label><input id="password" name="password" type="password" autocomplete="current-password" required maxlength="512" ${state.demo ? 'value="shipx-demo-local-2026"' : ''}></div><div id="login-error" role="alert">${error ? `<p class="error">${esc(error)}</p>` : ''}</div><button class="btn primary full" type="submit">เข้าสู่ระบบ ${icon('arrow',16)}</button></form><div class="login-foot">${icon('shield',13)} สำหรับผู้ดูแลระบบที่ได้รับอนุญาต</div></div></section></div>`;
   document.getElementById('login-form').addEventListener('submit', async event => {
@@ -46,20 +48,45 @@ function badge(group) { if(state.settings?.adminAlerts?.enabled && state.setting
 function render() {
   if (!state.user || !state.data) return;
   const { stats } = state.data, title = titles[state.page];
-  root.innerHTML = `<div class="layout"><aside class="sidebar">${brand()}<div class="nav-label">WORKSPACE</div><nav>${[['overview','grid','ภาพรวมระบบ'],['groups','users','กลุ่มลูกค้า'],['unanswered','message','คำถามรอ Admin'],['audit','clock','ประวัติการใช้งาน'],['settings','settings','การเชื่อมต่อ']].map(([p,i,t]) => `<button class="nav-button ${p === state.page ? 'active' : ''}" data-nav="${p}" ${p === state.page ? 'aria-current="page"' : ''}>${icon(i)} ${t}${p === 'unanswered' ? `<span class="nav-count" id="support-nav-count" ${!stats.supportPending?'hidden':''}>${stats.supportPending || 0}</span>` : ''}${p === 'groups' && stats.pending ? `<span class="nav-count">${stats.pending}</span>` : ''}</button>`).join('')}</nav><div class="sidebar-foot"><div class="side-status"><span class="dot"></span> Orders · Stock · Reports</div><small>${state.demo ? 'Sample workspace' : 'ShipX LINE Bot'}<br>1 บริษัท = 1 กลุ่มที่เปิดใช้งาน</small></div></aside><main class="main"><header class="topbar"><div class="breadcrumb">Workspace ${icon('chevron',12)}<strong>LINE Bot</strong></div><div class="top-actions"><span class="tag ${state.demo ? 'wait' : ''}">${state.demo ? 'DEMO WORKSPACE' : 'ADMIN WORKSPACE'}</span><div class="profile"><div class="avatar">A</div><small>${esc(state.user)}<br>Administrator</small></div><button class="btn small" id="logout" aria-label="ออกจากระบบ" title="ออกจากระบบ">${icon('logout',16)}</button></div></header><div class="content"><div class="heading"><div><div class="eyebrow">SHIPX / LINE OPERATIONS</div><h1>${title[0]}</h1><p>${title[1]}</p></div><button class="btn" id="refresh">${icon('refresh',15)} รีเฟรช</button></div>${state.demo ? `<div class="demo-banner">${icon('info',15)} ข้อมูลทั้งหมดเป็นตัวอย่าง • ทดลองผูกกลุ่มและตรวจสิทธิ์ได้โดยไม่มีการส่งข้อความไปยัง LINE จริง</div>` : ''}<div id="admin-attention"></div><div id="page-content">${state.page === 'overview' ? overview() : state.page === 'groups' ? groupsPage() : state.page === 'audit' ? auditPage() : state.page === 'unanswered' ? supportPage() : settingsPage()}</div><footer class="page-footer"><span>ShipX LINE Control <span class="muted">/</span> Bot v0.2</span><span>อัปเดตล่าสุด ${time(Date.now())} น. • เขตเวลาไทย</span></footer></div></main></div>`;
+  root.innerHTML = `<div class="layout"><aside class="sidebar">${brand()}<div class="nav-label">WORKSPACE</div><nav>${[['overview','grid','ภาพรวมระบบ'],['groups','users','กลุ่มลูกค้า'],['unanswered','message','คำถามรอ Admin'],['audit','clock','ประวัติการใช้งาน'],['settings','settings','การเชื่อมต่อ']].map(([p,i,t]) => `<button class="nav-button ${p === state.page ? 'active' : ''}" data-nav="${p}" ${p === state.page ? 'aria-current="page"' : ''}>${icon(i)} ${t}${p === 'unanswered' ? `<span class="nav-count" id="support-nav-count" ${!stats.supportPending?'hidden':''}>${stats.supportPending || 0}</span>` : ''}${p === 'groups' && stats.pending ? `<span class="nav-count">${stats.pending}</span>` : ''}</button>`).join('')}</nav><div class="sidebar-foot"><div class="side-status"><span class="dot"></span> Orders · Stock · Reports</div><small>${state.demo ? 'Sample workspace' : 'ShipX LINE Bot'}<br>1 บริษัท = 1 กลุ่มที่เปิดใช้งาน</small></div></aside><main class="main"><header class="topbar"><h1>${title[0]}</h1><div class="top-actions"><span class="desk-date">${new Intl.DateTimeFormat('th-TH',{timeZone:'Asia/Bangkok',dateStyle:'medium'}).format(new Date())}</span><button class="btn small" id="refresh" aria-label="รีเฟรช">${icon('refresh',16)}</button><div class="profile"><div class="avatar">A</div><small>${esc(state.user)}<br>Administrator</small></div><button class="btn small" id="logout" aria-label="ออกจากระบบ" title="ออกจากระบบ">${icon('logout',16)}</button></div></header><div class="content">${state.demo ? `<div class="demo-banner">${icon('info',15)} ข้อมูลทั้งหมดเป็นตัวอย่าง • ทดลองผูกกลุ่มและตรวจสิทธิ์ได้โดยไม่มีการส่งข้อความไปยัง LINE จริง</div>` : ''}<div id="admin-attention"></div><div id="page-content">${state.page === 'overview' ? overview() : state.page === 'groups' ? groupsPage() : state.page === 'audit' ? auditPage() : state.page === 'unanswered' ? supportPage() : settingsPage()}</div><footer class="page-footer"><span>ShipX LINE Control <span class="muted">/</span> Bot v0.2</span><span>อัปเดตล่าสุด ${time(Date.now())} น. • เขตเวลาไทย</span></footer></div></main></div>`;
   bind();
 }
-function overview() {
-  const { stats, audit } = state.data;
-  return `<section class="workspace-intro"><div class="workspace-welcome">${shinyPortrait('shiny-welcome', 'Shiny ผู้ช่วยดูแลงานคลัง')}<div><div class="eyebrow">SHINY × SHIPX</div><h2>ผู้ช่วยดูแลงานคลังของคุณ</h2><p>เชื่อมกลุ่มลูกค้า ติดตามออเดอร์ และดูแลสต๊อกได้ในที่เดียว</p></div></div><div class="workspace-links"><button class="btn" data-nav="groups">จัดการกลุ่มและเวลาแจ้งเตือน</button><button class="btn" data-nav="settings">ตรวจการเชื่อมต่อ</button></div></section><div class="stats">${[
-    ['กลุ่มลูกค้าทั้งหมด', stats.groups, 'users', '', 'LINE Group ที่ Bot ตรวจพบ'],
-    ['กลุ่มพร้อมใช้งาน', stats.active, 'shield', 'green', 'ผูกบริษัทและเปิดสิทธิ์แล้ว'],
-    ['รอผูกบริษัท', stats.pending, 'link', 'orange', 'รอผู้ดูแลตรวจสอบและอนุมัติ'],
-    ['คำขอใน 24 ชั่วโมง', stats.queries, 'message', '', 'รวมคำขอจากหน้าทดสอบ'],
-  ].map(([label,n,i,c,sub])=>`<div class="stat"><div class="stat-top">${label}<span class="stat-icon ${c}">${icon(i,18)}</span></div><div class="stat-number">${n.toLocaleString('th-TH')}</div><div class="stat-sub ${c === 'green' ? 'good' : ''}">${sub}</div></div>`).join('')}</div><div class="workspace"><div><section class="panel"><div class="panel-title"><div><h2>LINE Group Mapping</h2><p>กำหนดขอบเขตข้อมูลให้แต่ละกลุ่มลูกค้า</p></div><button class="btn link" data-nav="groups">ดูทั้งหมด ${icon('arrow',14)}</button></div>${groupTable(state.data.groups.slice(0,5))}<div class="panel-footer"><span>สิทธิ์อ้างอิง Company ID ที่ผู้ดูแลผูกไว้เท่านั้น</span>${icon('shield',14)}</div></section><div class="setup-note">${icon('info',21)}<div><h3>เริ่มต้นด้วยกลุ่มที่ถูกต้อง</h3><p>เชิญ Bot เข้ากลุ่มลูกค้า กลุ่มจะปรากฏที่นี่โดยอัตโนมัติ<br>จากนั้นเลือกบริษัทและเปิดสิทธิ์ที่ต้องการ</p><div class="steps"><span><span class="step-num">1</span>เชิญ Bot</span>${icon('chevron',12)}<span><span class="step-num">2</span>ผูกบริษัท</span>${icon('chevron',12)}<span><span class="step-num">3</span>เปิดใช้งาน</span></div></div></div></div>${tester()}</div><section class="panel section-space"><div class="panel-title"><div><h2>กิจกรรมล่าสุด</h2><p>ความเคลื่อนไหวของระบบและการจัดการสิทธิ์</p></div><button class="btn link" data-nav="audit">ดูประวัติ ${icon('arrow',14)}</button></div>${audit.length ? audit.slice(0,3).map(activity).join('') : '<div class="empty">ยังไม่มีกิจกรรมในระบบ</div>'}</section>`;
+function pendingGroup(g) {
+  return !g.company_id && !(state.settings.adminAlerts?.enabled && state.settings.adminAlerts.groupId === g.id);
 }
-function groupTable(groups) {
-  return groups.length ? `<div class="table-wrap"><table><thead><tr><th>LINE GROUP</th><th>บริษัท / COMPANY ID</th><th>สถานะ</th><th><span class="muted">จัดการ</span></th></tr></thead><tbody>${groups.map(g=>`<tr><td><div class="group-info"><div class="group-icon ${g.active ? '' : 'pending'}">${icon('users',17)}</div><div><div class="group-name">${esc(g.name || 'กลุ่มใหม่จาก LINE')}</div><div class="mono" title="${esc(g.id)}">${esc(g.id.slice(0,8))}…${esc(g.id.slice(-4))}</div></div></div></td><td>${g.company_id ? `<div>${esc(g.company_name)}</div><div class="mono">ID ${g.company_id}</div>` : '<span class="muted">ยังไม่ได้ผูกบริษัท</span>'}</td><td>${badge(g)}${groupSchedules(g)}</td><td><button class="btn small" data-edit="${esc(g.id)}" aria-label="ตั้งค่ากลุ่ม ${esc(g.name || g.id)}">ตั้งค่า ${icon('chevron',12)}</button></td></tr>`).join('')}</tbody></table></div>` : '<div class="empty">ยังไม่พบกลุ่มลูกค้า<br>เชิญ Bot เข้ากลุ่ม แล้วส่งข้อความหนึ่งครั้ง จากนั้นกดรีเฟรช</div>';
+function overview() {
+  const { stats, audit, groups, pendingQuestions } = state.data;
+  const { lineConfigured, shipxConfigured, aiConfigured, shipxTokenStatus } = state.settings;
+  const pending = groups.filter(pendingGroup), total = stats.supportPending;
+  const alerts = [['LINE', lineConfigured], ['ShipX', shipxConfigured, tokenWarningText(shipxTokenStatus)], ['AI', aiConfigured]];
+  const more = page => `<button class="btn link" data-nav="${page}">ดูทั้งหมด ${icon('arrow',16)}</button>`;
+  return `<section class="desk-welcome">
+    <div><strong>SHINY × SHIPX</strong>
+      <h2>${total ? 'มี ' + total + ' คำถามรอคุณอยู่' : 'ไม่มีคำถามค้างแล้ว'}</h2>
+      <p>${pending.length ? 'อีก ' + pending.length + ' กลุ่มรอผูกบริษัท' : 'ไม่มีกลุ่มรอผูกบริษัท'}</p>
+      <button class="btn sun" data-nav="${total ? 'unanswered' : 'groups'}">${total ? 'ดูคำถามรอตอบ' : 'จัดการกลุ่มลูกค้า'} ${icon('arrow')}</button>
+    </div>
+    <img src="/assets/shiny/shiny-welcome.png" alt="Shiny" width="300" height="300">
+  </section>
+  <section class="panel desk-stats">${[
+    ['กลุ่มทั้งหมด', stats.groups, 'users'], ['พร้อมใช้งาน', stats.active, 'shield'],
+    ['รอผูกบริษัท', stats.pending, 'link'], ['คำขอใน 24 ชม.', stats.queries, 'message'],
+  ].map(([label, count, glyph])=>`<div>${icon(glyph,35)}<div><strong>${count.toLocaleString('th-TH')}</strong>${label}</div></div>`).join('')}</section>
+  <div class="desk-grid"><div>
+    <section class="panel"><div class="panel-title"><h2>${icon('message',21)} คำถามรอ Admin</h2>${more('unanswered')}</div>
+      ${pendingQuestions?.length ? `<div class="desk-line captions"><span>บริษัท</span><span>คำถาม</span><span>เวลา</span></div>${pendingQuestions.map(item=>`<button class="desk-line" data-open-case="${item.id}"><strong>${esc(item.company_name)}</strong><span>${esc(item.question)}</span><time>${time(item.created_at)}</time>${icon('arrow')}</button>`).join('')}` : '<div class="empty">ยังไม่มีคำถามรอตรวจสอบ</div>'}
+    </section>
+    <section class="panel"><div class="panel-title"><h2>${icon('link',21)} กลุ่มรอผูกบริษัท</h2>${more('groups')}</div>
+      ${pending.slice(0,4).map(g=>`<div class="desk-pending">${icon('box',22)}<strong>${esc(g.name || g.id)}</strong><button class="btn sun small" data-edit="${esc(g.id)}">ผูกบริษัท</button></div>`).join('') || '<div class="empty">ไม่มีกลุ่มรอผูกบริษัท</div>'}
+    </section>
+  </div><div>
+    <section class="panel connections"><div class="panel-title"><h2>${icon('link',21)} การเชื่อมต่อ</h2></div>
+      ${alerts.map(([name, configured, warning])=>`<div class="connection ${configured && !warning ? 'good' : 'warn'}">${icon(configured && !warning ? 'check' : 'info',21)}<strong>${name}</strong><span>${!configured ? 'ยังไม่ตั้งค่า' : warning ? 'ต้องตรวจสอบ' : 'ตั้งค่าแล้ว'}</span></div>`).join('')}
+      <button class="btn link" data-nav="settings">ตั้งค่าการเชื่อมต่อ ${icon('arrow',16)}</button>
+    </section>
+    ${tester()}
+  </div></div>
+  <section class="panel section-space"><div class="panel-title"><h2>กิจกรรมล่าสุด</h2>${more('audit')}</div>${audit.slice(0,3).map(activity).join('')}</section>`;
 }
 function groupSchedules(group) {
   const times = [group.alerts_enabled && `งานค้าง ${group.alerts_time}`, group.shipping_summary_enabled && `จัดส่ง ${group.shipping_summary_time}`, group.stock_alerts_enabled && `Reorder ${group.stock_alerts_time}`].filter(Boolean);
@@ -70,7 +97,51 @@ function tester() {
   if (state.testCommand === null) state.testCommand = state.demo ? 'order SO001' : '';
   return `<aside class="panel tester-panel"><div class="tester"><div class="tester-head">${shinyPortrait('shiny-tester')}<h2>ทดสอบคำสั่ง</h2></div><p>จำลองการแท็ก Bot ในกลุ่มที่เลือก พิมพ์เฉพาะคำถามได้เลย</p><form id="test-form"><div class="field"><label for="test-group">LINE Group</label><select id="test-group" name="groupId" required><option value="">เลือกกลุ่มลูกค้า</option>${state.data.groups.map(g=>`<option value="${esc(g.id)}" ${g.id === state.testGroup ? 'selected' : ''}>${esc(g.name || g.id.slice(0,10))}</option>`).join('')}</select></div><div class="field"><label for="test-command">ข้อความสอบถาม</label><input id="test-command" name="text" placeholder="ออเดอร์ SO001 ให้หน่อย" maxlength="250" required value="${esc(state.testCommand)}"></div>${state.demo ? '<div class="examples"><button type="button" class="chip" data-example="order SO001">order SO001</button><button type="button" class="chip" data-example="เช็กสต๊อก SKU001">สต๊อก</button><button type="button" class="chip" data-example="สรุปออเดอร์ค้างวันนี้และย้อนหลัง 2 วัน">ออเดอร์ค้าง</button><button type="button" class="chip" data-example="วันนี้ต้องส่งกี่ออเดอร์ แพ็คไปเท่าไหร่">กำหนดส่งวันนี้</button><button type="button" class="chip" data-example="ออเดอร์ที่กำหนดส่งวันนี้แต่ยังแพ็คไม่เสร็จ">ออเดอร์ที่ต้องติดตาม</button></div>' : '<div class="hint">ตัวอย่าง: เช็กสต๊อก SKU001 หรือ สรุปออเดอร์ค้างวันนี้</div>'}<button class="btn primary full" type="submit" ${state.testBusy ? 'disabled' : ''}>ส่งคำถามทดสอบ ${icon('arrow',15)}</button></form><div class="reply-label"><span>BOT RESPONSE</span><span class="tag ok">${state.demo ? 'ข้อมูลจำลอง' : 'ทดสอบผ่าน Admin'}</span></div><div class="card-preview" id="card-preview"></div><div class="reply-box" id="test-reply" role="status" aria-live="polite">${state.testReply ? esc(state.testReply) : 'ผลการสอบถามจะแสดงที่นี่<br>ไม่มีการส่งข้อความไปยังกลุ่ม LINE'}</div></div><div class="privacy-note">${icon('shield',15)}<span>ทดสอบด้วยสิทธิ์ของกลุ่มที่เลือก<br>คำสั่งกำหนด Company ID เองไม่ได้</span></div></aside>`;
 }
-function groupsPage() { return `<section class="panel"><div class="panel-title"><div><h2>กลุ่มลูกค้าทั้งหมด <span class="tag">${state.data.groups.length} กลุ่ม</span></h2><p>กลุ่มใหม่จะยังเข้าถึงข้อมูลไม่ได้จนกว่าจะผูกบริษัทและเปิดสิทธิ์</p></div><button id="sync-companies" class="btn green">${icon('refresh',14)} ดึงบริษัทจาก ShipX</button></div><div class="search-row"><input id="group-search" type="search" placeholder="ค้นหาชื่อกลุ่ม บริษัท หรือ Group ID" aria-label="ค้นหากลุ่ม"></div><div id="groups-table">${groupTable(state.data.groups)}</div></section><div class="notice">หาก Bot อยู่ในกลุ่มอยู่แล้ว ให้ส่งข้อความในกลุ่มหนึ่งครั้ง ระบบจะบันทึก Group ID จาก webhook ที่ตรวจลายเซ็นแล้วโดยอัตโนมัติ</div>`; }
+const groupDesk = { query:'', filter:'all', selected:null };
+function groupsPage() {
+  const { groups } = state.data;
+  return `<div class="group-desk">
+    <section class="panel">
+      <div class="desk-tabs">${[['all','ทั้งหมด',groups.length],['ready','พร้อมใช้',state.data.stats.active],['pending','รอผูก',groups.filter(pendingGroup).length]]
+        .map(([id,label,count])=>`<button data-group-tab="${id}" aria-pressed="${id===groupDesk.filter}">${label} ${count}</button>`).join('')}</div>
+      <div class="search-row"><input id="group-search" type="search" placeholder="ค้นหากลุ่มหรือบริษัท" value="${esc(groupDesk.query)}" aria-label="ค้นหากลุ่ม"></div>
+      <div id="groups-table" class="desk-list"></div>
+      <div class="panel-footer"><button id="sync-companies" class="btn link">${icon('refresh',14)} ดึงบริษัทจาก ShipX</button></div>
+    </section>
+    <div id="group-editor"></div>
+  </div><div class="notice">เชิญ Shiny เข้ากลุ่มแล้วส่งข้อความในกลุ่มหนึ่งครั้ง เพื่อให้ระบบบันทึก Group ID</div>`;
+}
+function bindGroupDesk() {
+  const list = document.getElementById('groups-table'), editor = document.getElementById('group-editor');
+  function draw() {
+    const groups = state.data.groups.filter(g=>
+      (groupDesk.filter==='all' || (groupDesk.filter==='pending' ? pendingGroup(g) : g.active && g.bot_present && (g.order_enabled || g.stock_enabled || g.report_enabled))) &&
+      [g.id,g.name,g.company_name,g.company_id].join(' ').toLowerCase().includes(groupDesk.query.toLowerCase()));
+    if (!groups.some(g=>g.id===groupDesk.selected)) groupDesk.selected=groups[0]?.id;
+    list.innerHTML=groups.map(g=>`<button type="button" data-select-group="${esc(g.id)}" aria-pressed="${g.id===groupDesk.selected}">
+      <span class="initial">${esc((g.company_name || g.name || 'LINE').slice(0,2))}</span>
+      <span><strong>${esc(g.name || g.id)}</strong><small>${esc(g.company_name || 'ยังไม่ผูกบริษัท')} ${g.company_id ? '· '+g.company_id : ''}</small>${groupSchedules(g)}</span>${badge(g)}</button>`).join('') || '<div class="empty">ไม่พบกลุ่มลูกค้า</div>';
+    if (!groups.length) editor.innerHTML='';
+    else if (editor.dataset.current !== groupDesk.selected || !editor.firstChild) {
+      editGroup(groupDesk.selected,editor);
+      editor.dataset.current=groupDesk.selected;
+    }
+  }
+  list.onclick=e=>{
+    const button=e.target.closest('[data-select-group]');
+    if (!button) return;
+    groupDesk.selected=button.dataset.selectGroup;
+    draw();
+    if (window.innerWidth<900) editor.scrollIntoView({block:'start'});
+  };
+  document.getElementById('group-search').oninput=e=>{groupDesk.query=e.target.value;draw();};
+  document.querySelectorAll('[data-group-tab]').forEach(tab=>tab.onclick=()=>{
+    groupDesk.filter=tab.dataset.groupTab;
+    document.querySelectorAll('[data-group-tab]').forEach(item=>item.setAttribute('aria-pressed',String(item===tab)));
+    draw();
+  });
+  draw();
+}
 const outcomes = { processing:'กำลังรวบรวมข้อมูล', open:'รอรับเรื่อง',in_progress:'กำลังตรวจสอบ',resolved:'ตอบแล้ว / ปิดเรื่อง', received: 'รับคำถามแล้ว', help: 'แนะนำการใช้งาน', found: 'พบข้อมูล', configuration_required: 'รอยืนยันการตั้งค่า', sent: 'ส่งแจ้งเตือนแล้ว', retry_pending: 'รอส่งแจ้งเตือนซ้ำ', send_failed: 'ส่งไม่สำเร็จ', no_issues: 'ไม่พบรายการที่ต้องแจ้งเตือน', generated: 'ใช้แผนการ์ดจาก AI', selected: 'เลือกเครื่องมือ API แล้ว', fallback: 'ใช้การ์ดมาตรฐาน', stock_unavailable: 'ยังไม่พบยอดสต๊อก', not_found: 'ไม่พบในบริษัทของกลุ่ม', denied: 'ปฏิเสธการเข้าถึง', enabled: 'เปิดใช้งาน', disabled: 'ปิดใช้งาน', success: 'สำเร็จ', mapping_changed: 'สิทธิ์เปลี่ยนระหว่างสอบถาม', pending_review: 'รอผู้ดูแลตรวจสอบ', failed: 'ประมวลผลไม่สำเร็จ', upstream_error: 'เชื่อมต่อ ShipX ไม่สำเร็จ', expired: 'หมดเวลาตอบ LINE', ambiguous: 'พบหลาย Order', search_limit: 'เกินขอบเขตค้นหา', rate_limited: 'เกินอัตราคำขอ' };
 const actions = { 'shipx.oauth.settings':'ตั้งค่าต่ออายุ Token', 'shipx.oauth.login':'ขอ Token อัตโนมัติ', 'shipx.oauth.refresh':'ต่ออายุ Token อัตโนมัติ', 'support.open':'ส่งต่อให้ Admin', 'support.update':'อัปเดตการรับเรื่อง', 'support.notify':'แจ้งทีม Admin ทาง LINE', 'support.settings':'ตั้งค่ากลุ่มทีม Admin', 'bot.received': 'รับคำถามจาก LINE', 'bot.conversation': 'สนทนากับบอท', 'shipx.token.update': 'อัปเดต Token ของ ShipX', 'mapping.update': 'อัปเดตสิทธิ์กลุ่ม', 'order.lookup': 'สอบถามสถานะ Order', 'order.timeline': 'ดูประวัติสถานะออเดอร์', 'stock.lookup': 'สอบถามสต๊อก', 'stock.overview': 'ดูภาพรวมสต๊อก', 'stock.reorder': 'ดูสินค้าถึงจุด Reorder', 'notification.stock_reorder': 'แจ้งเตือนเติมสินค้า', 'report.overview': 'ดูภาพรวมออเดอร์', 'report.sales': 'ดูรายงานยอดขาย', 'report.shipping': 'ความคืบหน้าออเดอร์กำหนดส่ง', 'report.shipping_issues': 'ออเดอร์กำหนดส่งที่ต้องติดตาม', 'report.daily_shipped': 'ดูรายงานจัดส่งรายวัน', 'notification.shipping': 'แจ้งเตือนออเดอร์ค้างแพ็ค', 'notification.shipping_summary': 'ส่งสรุปงานที่จัดส่งรายวัน', 'ai.chat': 'AI สนทนาทั่วไป', 'ai.command': 'AI แปลงคำถามเป็นคำสั่ง', 'ai.response': 'AI จัดการ์ดตอบกลับ', 'ai.test': 'ทดสอบการเชื่อมต่อ AI', 'bot.request': 'คำขอจาก LINE', 'admin.login': 'เข้าสู่ระบบผู้ดูแล', 'companies.sync': 'ดึงรายชื่อบริษัท', 'group.join': 'Bot เข้ากลุ่ม', 'group.leave': 'Bot ออกจากกลุ่ม', 'line.reply': 'ตอบกลับ LINE', 'webhook.process': 'ประมวลผล Webhook',
   'report.delivery_notice': 'แจ้งลูกค้าเมื่อส่งรายงานไม่สำเร็จ' };
@@ -149,6 +220,11 @@ function bind() {
   document.getElementById('refresh').addEventListener('click', async event=>{event.currentTarget.disabled=true;try{await refresh();toast('อัปเดตข้อมูลแล้ว');}catch(e){toast(e.message);event.target.disabled=false;}});
   document.getElementById('logout').addEventListener('click',async()=>{try{await api('/api/admin/logout',{method:'POST',body:'{}'});state.user=null;state.csrf='';login();}catch(e){toast(e.message);}});
   bindEdits();
+  document.querySelectorAll('[data-open-case]').forEach(button=>button.onclick=()=>{
+    Object.assign(supportState,{ status:'all', caseId:Number(button.dataset.openCase), page:1, query:'' });
+    openAdminPage('unanswered');
+  });
+  if (state.page==='groups') bindGroupDesk();
   document.getElementById('export-audit')?.addEventListener('click', async event => {
     const button = event.currentTarget;
     button.disabled = true;
@@ -175,7 +251,6 @@ function bind() {
     catch(error){output.textContent=error.message;}
     finally{button.disabled=false;}
   });
-  document.getElementById('group-search')?.addEventListener('input',e=>{const q=e.target.value.toLowerCase(); document.getElementById('groups-table').innerHTML=groupTable(state.data.groups.filter(g=>[g.id,g.name,g.company_name,g.company_id].join(' ').toLowerCase().includes(q)));bindEdits();});
   document.getElementById('sync-companies')?.addEventListener('click', async e=>{e.currentTarget.disabled=true;try{const result=await api('/api/admin/companies/sync',{method:'POST',body:'{}'});await refresh();toast(`อัปเดต ${result.companies.length} บริษัทแล้ว`);}catch(error){toast(error.message);e.target.disabled=false;}});
   document.getElementById('test-group')?.addEventListener('change', e=>{state.testGroup=e.target.value;state.testReply='';state.testMessage=null;renderCardPreview();document.getElementById('test-reply').textContent='ผลการสอบถามจะแสดงที่นี่ ไม่มีการส่งข้อความไปยังกลุ่ม LINE';});
   document.getElementById('test-command')?.addEventListener('input', e=>{state.testCommand=e.target.value;});
@@ -189,13 +264,20 @@ function bind() {
   });
 }
 function flexTone(color) {
-  const monitorTone = { '#FFDA54':'gold', '#066436':'green', '#0754D6':'blue', '#CB4900':'orange', '#E7F6EF':'green' }[color];
+  const monitorTone = { '#FFDA54':'gold', '#066436':'green', '#0754D6':'blue', '#CB4900':'orange', '#C2410C':'orange', '#B91C1C':'red', '#B45309':'amber', '#047857':'green', '#E7F6EF':'green' }[color];
   if (monitorTone) return monitorTone;
   return ({ '#F3E8FF':'purple', '#9333EA':'purple', '#FEF08A':'yellow', '#854D0E':'yellow', '#D1FAE5':'green', '#059669':'green', '#FFE4E6':'red', '#E11D48':'red', '#FFEDD5':'orange', '#EA580C':'orange', '#0B62BE':'blue', '#172C49':'navy', '#FFD36C':'gold', '#D6E2F2':'mist', '#FFF1CF':'cream', '#9C650C':'amber', '#FFF5E6':'cream', '#EAF4FF':'sky', '#F5F7FB':'surface', '#FFFFFF':'white' })[color] || 'neutral';
 }
 function flexNode(node) {
   if (!node) return '';
   if (node.type === 'separator') return '<hr class="flex-separator">';
+  if (node.type === 'box' && node.backgroundColor === '#F97316' && node.layout === 'horizontal') {
+    const ready = node.contents.find(part=>part.backgroundColor==='#08B453');
+    return `<progress class="packing-bar stock-bar" max="1000" value="${Number(ready?.flex)||0}"></progress>`;
+  }
+  if (node.type === 'box' && node.width === '14px' && node.contents[0]?.width === '12px') {
+    return `<span class="event-rail ${node.contents[0].backgroundColor==='#FFD02E'?'current':''}" aria-hidden="true"></span>`;
+  }
   if (node.type === 'box' && node.backgroundColor === '#E5E9F0') {
     const fill = node.contents.find(part => part.backgroundColor);
     const value = Number.isInteger(fill?.flex) ? fill.flex : 0;
@@ -204,6 +286,8 @@ function flexNode(node) {
   if (node.type === 'box' && node.action?.type === 'uri' && /^https?:\/\//.test(node.action.uri)) {
     return `<a class="flex-action monitor-link" href="${esc(node.action.uri)}" target="_blank" rel="noopener noreferrer">${esc(node.contents[0].text)}</a>`;
   }
+  if (node.type === 'text' && node.action?.type === 'postback')
+    return `<button type="button" class="flex-action" data-flex-action="${esc(node.action.data)}">${esc(node.text)}</button>`;
   if (node.type === 'text') return `<span class="flex-text flex-${/^(xs|xxs|sm|md|lg|xl|xxl)$/.test(node.size) ? node.size : 'sm'} ${node.weight === 'bold' ? 'flex-bold' : ''} ${Number.isInteger(node.flex)&&node.flex>=0&&node.flex<=9?'grow-'+node.flex:''} color-${flexTone(node.color)}">${esc(node.text)}</span>`;
   if (node.type === 'box') return `<div class="flex-box flex-${node.layout === 'horizontal' ? 'horizontal' : 'vertical'} tone-${flexTone(node.backgroundColor)}">${(node.contents || []).map(flexNode).join('')}</div>`;
   if (node.type === 'image') {
@@ -222,8 +306,8 @@ function renderCardPreview() {
   const target = document.getElementById('card-preview');
   if (!target) return;
   const bubble = state.testMessage?.contents;
-  const monitor = bubble?.header?.background?.type === 'linearGradient';
-  target.innerHTML = bubble?.type === 'bubble' ? `<div class="flex-preview${monitor ? ' packing-preview' : ''}"><div class="flex-header">${flexNode(bubble.header)}</div><div class="flex-body">${flexNode(bubble.body)}</div><div class="flex-footer">${flexNode(bubble.footer)}</div></div>` : '';
+  const bubbles = bubble?.type === 'carousel' ? bubble.contents : bubble?.type === 'bubble' ? [bubble] : [];
+  target.innerHTML = bubbles.map(item => `<div class="flex-preview packing-preview"><div class="flex-header">${flexNode(item.header)}</div><div class="flex-body">${flexNode(item.body)}</div><div class="flex-footer">${flexNode(item.footer)}</div></div>`).join('');
   target.querySelectorAll('[data-flex-action]').forEach(button => button.addEventListener('click', async () => {
     const groupId = state.testGroup;
     button.disabled = true;
@@ -236,7 +320,7 @@ function renderCardPreview() {
     } catch(error) { toast(error.message); button.disabled = false; }
   }));
 }
-function editGroup(id) {
+function editGroup(id, host) {
   const group=state.data.groups.find(g=>g.id===id);if(!group)return;
   const savedAlertsTime = group.alerts_time || state.settings?.notificationTime || '16:00';
   const supportsSummary = Object.hasOwn(group, 'shipping_summary_enabled');
@@ -252,16 +336,43 @@ function editGroup(id) {
       <label for="shipping-summary-time">เวลาตัดยอดและส่งสรุป (เวลาไทย)</label>
       <input id="shipping-summary-time" name="shippingSummaryTime" type="time" step="60" value="${esc(savedSummaryTime)}" required>
     </div>` : '';
-  state.modal=true;const focused=document.activeElement, overlay=document.createElement('div');overlay.className='modal-backdrop';
+  state.modal=!host;const focused=document.activeElement, overlay=document.createElement('div');overlay.className='modal-backdrop';
   overlay.innerHTML=`<section class="modal" role="dialog" aria-modal="true" aria-labelledby="modal-title"><div class="modal-header"><h2 id="modal-title">ตั้งค่ากลุ่มลูกค้า</h2><button class="btn small" id="close-modal" aria-label="ปิด">${icon('close',16)}</button></div><form id="mapping-form"><div class="modal-body"><div class="field"><label for="group-name">ชื่อกลุ่มสำหรับผู้ดูแล</label><input id="group-name" name="name" maxlength="120" value="${esc(group.name)}" placeholder="ชื่อกลุ่มลูกค้า"></div><small class="muted">LINE Group ID · ตรวจพบจาก Webhook</small><code class="modal-id">${esc(group.id)}</code><div class="field"><label for="company-id">บริษัทใน ShipX</label><select id="company-id" name="companyId"><option value="">ยังไม่ผูกบริษัท</option>${state.data.companies.map(c=>`<option value="${c.id}" ${c.id===group.company_id ? 'selected' : ''}>${esc(c.name)} · ID ${c.id}</option>`).join('')}</select></div>${!state.data.companies.length ? '<div class="error">ยังไม่มีรายชื่อบริษัท กรุณาดึงรายชื่อจาก ShipX ในหน้ากลุ่มลูกค้าก่อน</div>' : ''}<label class="check-field"><input type="checkbox" name="active" ${group.active?'checked':''}><span>เปิดใช้งานกลุ่ม<small>ต้องมี Bot อยู่ในกลุ่ม และยังไม่มีอีกกลุ่มเปิดใช้บริษัทเดียวกัน</small></span></label><label class="check-field"><input type="checkbox" name="orderEnabled" ${group.order_enabled?'checked':''}><span>อนุญาตสอบถามสถานะ Order<small>เห็นเฉพาะข้อมูลของบริษัทที่เลือกไว้ข้างบน</small></span></label><label class="check-field"><input type="checkbox" name="stockEnabled" ${group.stock_enabled?'checked':''}><span>อนุญาตสอบถามสต๊อก<small>จำนวนสินค้าพร้อมขายตาม SKU</small></span></label><label class="check-field"><input type="checkbox" name="reportEnabled" ${group.report_enabled?'checked':''}><span>อนุญาตดูรายงาน<small>ภาพรวมออเดอร์ กำหนดส่ง ความคืบหน้าแพ็ค และยอดขาย</small></span></label><label class="check-field"><input type="checkbox" name="alertsEnabled" ${group.alerts_enabled?'checked':''} ${!group.active||!group.report_enabled?'disabled':''}><span>แจ้งเตือนอัตโนมัติ<small>แจ้งออเดอร์กำหนดส่งวันนี้ที่แพ็คยังไม่เสร็จ แม้ไม่มีคนแท็กบอท</small></span></label>
     <div class="field">
       <label for="alerts-time">เวลาแจ้งเตือน (เวลาไทย)</label>
       <input id="alerts-time" name="alertsTime" type="time" step="60" value="${esc(savedAlertsTime)}" required>
     </div>${summaryFields}${stockFields}<div class="notice">${icon('shield',13)} ตรวจสอบว่าเป็นกลุ่มของบริษัทนี้จริงก่อนเปิดสิทธิ์ การเปลี่ยนบริษัทจะมีผลกับคำขอใหม่ทันที</div><div id="mapping-error" role="alert"></div></div><div class="modal-footer"><button type="button" class="btn" id="cancel-modal">ยกเลิก</button><button class="btn primary" type="submit">บันทึกการตั้งค่า</button></div></form></section>`;
-  document.body.append(overlay);document.getElementById('group-name').focus();
-  function close(){state.modal=false;overlay.remove();document.removeEventListener('keydown',keys);focused?.focus();}
+  if (host) {
+    const panel = overlay.firstElementChild;
+    const body = panel.querySelector('.modal-body');
+    const fields = body.querySelectorAll('.check-field');
+    const heading = (label, target)=>{
+      const title=document.createElement('h3');
+      title.textContent=label;
+      target.before(title);
+    };
+    heading('สิทธิ์การใช้งาน', fields[0]);
+    heading('เวลาแจ้งเตือน', body.querySelector('[name="alertsEnabled"]').closest('label'));
+    panel.className='panel editor-panel';
+    panel.removeAttribute('aria-modal');
+    panel.setAttribute('role','region');
+    panel.querySelector('#close-modal').remove();
+    panel.querySelector('#modal-title').innerHTML=`${esc(group.company_name || group.name || 'กลุ่มใหม่')}<small>${group.company_id ? 'Company ID '+group.company_id : 'รอผูกบริษัท'}</small>`;
+    host.replaceChildren(panel);
+  } else {
+    document.body.append(overlay);
+    document.getElementById('group-name').focus();
+  }
+  function close(){
+    if (host) { editGroup(id,host); return; }
+    state.modal=false;overlay.remove();document.removeEventListener('keydown',keys);focused?.focus();
+  }
   function keys(e){if(e.key==='Escape')close();if(e.key==='Tab'){const els=[...overlay.querySelectorAll('button,input,select')].filter(x=>!x.disabled);if(e.shiftKey&&document.activeElement===els[0]){e.preventDefault();els.at(-1).focus();}else if(!e.shiftKey&&document.activeElement===els.at(-1)){e.preventDefault();els[0].focus();}}}
-  document.addEventListener('keydown',keys);document.getElementById('close-modal').onclick=close;document.getElementById('cancel-modal').onclick=close;
+  if (!host) {
+    document.addEventListener('keydown',keys);
+    document.getElementById('close-modal').onclick=close;
+  }
+  document.getElementById('cancel-modal').onclick=close;
   const mappingForm=document.getElementById('mapping-form');
   const { active, stockEnabled, stockAlertsEnabled, stockAlertsTime, reportEnabled, alertsEnabled, alertsTime, shippingSummaryEnabled, shippingSummaryTime } = mappingForm.elements;
   const schedules = [[alertsEnabled, alertsTime]];
@@ -302,13 +413,13 @@ function editGroup(id) {
     try {
       await api('/api/admin/groups/' + encodeURIComponent(id), { method: 'PUT', body: JSON.stringify(body) });
     } catch (error) {
-      document.getElementById('mapping-error').innerHTML = `<p class="error">${esc(error.message)}</p>`;
+      form.querySelector('#mapping-error').innerHTML = `<p class="error">${esc(error.message)}</p>`;
       button.disabled = false;
       return;
     }
     state.testReply = '';
     state.testMessage = null;
-    close();
+    if (!host) close();
     try { await refresh(); toast('บันทึกการตั้งค่ากลุ่มแล้ว'); }
     catch (error) { toast(error.message); }
   });

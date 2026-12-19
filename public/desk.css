@@ -1,0 +1,143 @@
+:root { --blue:#0759de; --ink:#081d40; --border:#dfe6f1; --navy:#061d44; --muted:#5f738d; color:var(--ink); background:#f5f8fd }
+.sidebar { background:linear-gradient(166deg,#021731,#062f72); padding-inline:14px }
+.brand { gap:8px; color:#ffce39 }
+.sidebar .brand { padding:0 6px 24px; margin-bottom:18px; border-bottom:1px solid #ffffff32 }
+.brand .brand-name { font-size:21px; font-weight:800; font-style:italic; letter-spacing:-.5px }
+.sidebar .brand em { color:#ffce39 }
+.nav-label { display:none }
+.sidebar .nav-button { font-weight:600; color:#eaf3ff; font-size:15px; border-radius:11px; padding-block:15px; margin:5px 0 }
+.sidebar .nav-button.active,.btn.primary,.btn.primary:hover { background:var(--blue); border-color:var(--blue); color:white }
+.sidebar .nav-button:hover { background:#1549a4 }
+.sidebar .nav-count { background:#ffdb63; color:var(--ink); font-weight:bold }
+.topbar { background:transparent; border:0; height:auto; min-height:82px; max-width:1500px; margin:auto; padding:14px 26px; gap:14px }
+.topbar h1 { font-size:clamp(23px,2.2vw,34px); color:var(--ink); line-height:1.35 }
+.desk-date { font-weight:600; color:#274161 }
+.content { padding:0 26px 30px }
+.demo-banner { margin:0 0 14px }
+.btn,.panel,.tag { font-weight:inherit }
+.btn { font-weight:600; border-radius:9px }
+.btn.link { color:var(--blue) }
+.btn.sun { background:#ffd345; color:var(--ink); border:1px solid #ffcc37; font-weight:bold }
+.btn.sun:hover { background:#ffdf72 }
+.panel { border:1px solid var(--border); border-radius:17px; box-shadow:0 5px 22px #13376006 }
+.panel-title h2 { display:flex; align-items:center; gap:9px; color:var(--ink); font-size:18px }
+.panel-title { padding:17px 22px }
+.desk-welcome { position:relative; padding:30px 4%; border-radius:21px; color:white; background:url('/assets/monitor/waves.png') right bottom / 55% auto no-repeat,linear-gradient(115deg,#031d44,#034daa); isolation:isolate }
+.desk-welcome strong { color:#ffdb53; font-size:16px; letter-spacing:.5px }
+.desk-welcome h2 { margin:9px 0 0; font-size:clamp(26px,2.6vw,43px); line-height:1.35; color:white }
+.desk-welcome p { color:#ecf4ff; font-size:clamp(16px,1.5vw,22px); margin:4px 0 20px }
+.desk-welcome .btn { font-size:16px; padding:11px 22px; gap:18px }
+.desk-welcome img { position:absolute; z-index:-1; right:4%; bottom:0; width:40%; height:104%; object-fit:contain; object-position:center bottom }
+.desk-stats { display:grid; grid-template-columns:repeat(4,1fr); padding:20px 0; margin:16px 0 20px }
+.desk-stats>div { display:flex; gap:15px; align-items:center; padding:0 12%; font-weight:600; line-height:1.45 }
+.desk-stats>div+div { border-left:1px solid var(--border) }
+.desk-stats strong { display:block; font-size:clamp(24px,2.5vw,36px); line-height:1.2 }
+.desk-stats svg,.desk-line svg,.desk-pending svg { color:var(--blue) }
+.desk-stats>div:nth-child(2) svg,.connection.good { color:#008552 }
+.desk-stats>div:nth-child(3) svg { color:#ee7900 }
+.desk-grid,.group-desk,.case-desk { display:grid; gap:20px; grid-template-columns:minmax(0,1.9fr) minmax(300px,1fr); align-items:start }
+.desk-grid>div,.case-desk>div,.group-desk>div { min-width:0 }
+.desk-grid .panel+.panel { margin-top:18px }
+.desk-line,.desk-pending,.connection { display:flex; align-items:center; color:inherit; gap:14px; width:100%; padding:14px 22px; border:0; background:white; text-align:left; border-bottom:1px solid #edf1f8 }
+.desk-line { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1.6fr) 50px 20px }
+.desk-line span,.desk-line strong,.snippet { overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
+.captions { background:#f2f6fc; padding-block:9px; font-size:13px; font-weight:600 }
+.connection strong,.desk-pending strong { flex:1; color:var(--ink); overflow-wrap:anywhere }
+.connection.warn { color:#a75400 }
+.connections .btn { margin:10px 12px }
+.desk-grid .tester-panel { position:static; max-width:none }
+.desk-grid .tester { padding:18px }
+.group-desk,.case-desk { grid-template-columns:minmax(320px,2fr) minmax(0,3fr) }
+.desk-tabs,.support-desk .support-filters { display:flex; flex-wrap:wrap; padding:14px; gap:6px; background:none; border:0 }
+.desk-tabs button,.support-filters .btn { border:0; color:var(--ink); background:#f2f6fc; padding:10px 12px; border-radius:10px; font-size:14px; font-weight:bold }
+.desk-tabs button[aria-pressed=true] { background:#dbeaff; color:#084bbd }
+.support-desk .support-filters { padding:0 0 18px; gap:10px }
+.support-filters .btn { background:white; border:1px solid #dae3f3 }
+.support-filters .btn.primary { color:var(--ink); background:#fff0b3; border-color:#ffd13b }
+#support-reload { margin-left:auto }
+.desk-list { max-height:76vh; overflow:auto }
+.desk-list button { width:100%; display:grid; grid-template-columns:40px minmax(0,1fr) auto; gap:12px; align-items:center; padding:18px 14px; border:0; border-left:4px solid transparent; border-top:1px solid var(--border); text-align:left; background:#fff; color:var(--ink); overflow-wrap:anywhere }
+.desk-list small,.snippet { display:block; color:var(--muted) }
+.desk-list strong { font-size:16px }
+.desk-list time { align-self:start; color:var(--muted) }
+.desk-list button:hover,button.desk-line:hover,.desk-tabs button:hover { background:#f4f8ff }
+.desk-list button[aria-pressed=true] { background:#e8f2ff; border-left-color:var(--blue) }
+.initial { width:40px; height:40px; display:grid; place-items:center; border-radius:13px; font-weight:bold; color:white; background:#2872df }
+.desk-list button:nth-child(3n+2) .initial { background:#7553cf }
+.desk-list button:nth-child(3n) .initial { background:#068560 }
+.editor-panel .modal-header { background:linear-gradient(110deg,#06224f,#0052c4); padding:20px 25px }
+.editor-panel .modal-header h2 { font-size:24px; color:white; overflow-wrap:anywhere }
+.editor-panel .modal-header small { display:block; color:#ffdc59; font-size:14px }
+.editor-panel .modal-body { max-height:none; padding:18px 24px }
+.editor-panel .check-field { flex-direction:row-reverse; align-items:center; justify-content:space-between; font-size:15px; font-weight:600; border-bottom:1px solid var(--border); padding:10px 0; margin:0 }
+.editor-panel .check-field small { font-weight:400 }
+.editor-panel input[type=checkbox] { flex:none; cursor:pointer; appearance:none; width:43px; height:25px; border-radius:25px; border:0; background:#afbbcc; padding:3px }
+.editor-panel input[type=checkbox]::before { content:""; display:block; background:#fff; width:19px; height:19px; border-radius:50% }
+.editor-panel input[type=checkbox]:checked { background:var(--blue) }
+.editor-panel input[type=checkbox]:checked::before { transform:translateX(18px) }
+.editor-panel input[type=checkbox]:disabled { opacity:.45; cursor:not-allowed }
+.editor-panel .schedule-card { background:white; border:0; padding:0; margin:0 }
+.editor-panel .field:has(input[type=time]) { display:flex; align-items:center; justify-content:space-between; margin:6px 0 }
+.editor-panel input[type=time] { max-width:135px }
+.editor-panel h3 { font-size:19px; margin:18px 0 6px }
+.case-desk .search-row { padding-top:16px }
+.desk-grid .desk-line,.desk-grid .connection,.desk-pending,.desk-stats { font-size:15px }
+.case-desk .support-case { padding:25px; overflow-wrap:anywhere }
+.support-case-head h2 { font-size:25px; line-height:1.4 }
+.case-desk .customer-question { background:#edf5ff; padding:18px; border:0; border-radius:13px; font-size:18px; font-weight:bold; color:var(--ink) }
+.case-desk .support-note textarea { min-height:110px }
+.case-desk .support-case-actions { margin-top:16px; flex-wrap:wrap }
+.case-desk .panel-footer { flex-wrap:wrap; gap:8px }
+.packing-preview .stock-bar { --bar:#08b453; background:#f97316 }
+.packing-preview .stock-bar::-webkit-progress-bar { background:#f97316 }
+.packing-preview .flex-horizontal:has(.event-rail) { justify-content:flex-start; align-items:stretch; text-align:left }
+.packing-preview .event-rail { flex:0 0 14px; border-left:2px solid #d9e2ed; margin:6px 0 0 7px }
+.packing-preview .event-rail::before { display:block; content:""; width:10px; height:10px; border-radius:50%; background:#b6c6d9; margin-left:-6px }
+.packing-preview .event-rail.current::before { background:#ffd02e }
+.packing-preview .event-rail+.flex-box { flex:1 }
+.packing-preview .event-rail+.flex-box .flex-text { text-align:left }
+.packing-preview .flex-body .color-orange { color:#c2410c }
+.packing-preview .flex-body .color-red { color:#b91c1c }
+@media(min-width:761px) and (max-width:1200px) {
+  .sidebar .brand-name { font-size:18px; white-space:nowrap }
+  .sidebar .nav-button { font-size:14px; gap:7px; padding-inline:10px }
+}
+.flex-preview+.flex-preview { margin-top:14px }
+@media(max-width:1120px) {
+  .desk-stats>div { gap:9px; padding:0 7% }
+  .desk-stats svg { width:26px }
+  .desk-grid { grid-template-columns:minmax(0,1fr) 300px; gap:12px }
+  .desk-line,.desk-pending { padding-inline:14px; gap:6px }
+  .group-desk,.case-desk { gap:12px }
+}
+@media(max-width:980px) {
+  .desk-grid,.group-desk,.case-desk { grid-template-columns:minmax(0,1fr) }
+  .desk-list { max-height:340px }
+  .desk-grid .tester-panel { margin-top:16px }
+  .desk-stats { grid-template-columns:repeat(2,1fr); row-gap:15px }
+  .desk-stats>div:nth-child(3) { border:0 }
+}
+@media(max-width:760px) {
+  .topbar { display:flex; padding:12px 14px; min-height:64px }
+  .topbar h1 { font-size:21px }
+  .desk-date,.top-actions .profile { display:none }
+  .content { padding:0 12px 22px }
+  .sidebar .brand { margin:0; padding-bottom:9px }
+  .sidebar .nav-button { padding:9px; font-size:13px }
+  .desk-welcome { padding:18px 15px }
+  .desk-welcome strong { font-size:12px }
+  .desk-welcome h2 { font-size:clamp(16px,5vw,20px); max-width:70% }
+  .desk-welcome p { font-size:14px }
+  .desk-welcome img { right:0; width:34% }
+  .desk-welcome .btn { padding:8px 12px; font-size:14px }
+  .desk-stats { font-size:12px }
+  .desk-stats strong { font-size:22px }
+  .desk-stats>div { padding:0 8px }
+  .desk-grid .desk-line { font-size:12px }
+  .sidebar,.layout,.main,.content { width:100%; min-width:0 }
+  .desk-list button { padding:14px 10px; gap:7px }
+  .editor-panel .modal-body,.case-desk .support-case,.panel-title { padding:15px }
+  .desk-tabs button,.support-filters .btn { font-size:13px; padding:8px }
+  .panel-title h2 { font-size:16px }
+  .desk-line { grid-template-columns:minmax(0,1fr) minmax(0,1.3fr) 42px 15px; font-size:12px }
+}

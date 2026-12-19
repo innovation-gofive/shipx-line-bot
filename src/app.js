@@ -212,7 +212,9 @@ async function createApp({ config, store, shipx, line, tokens = null }) {
     store.db.prepare('DELETE FROM sessions WHERE token_hash=?').run(req.session.token_hash);
     res.clearCookie('shipx_session', { ...cookieOptions, maxAge: undefined }).json({ ok: true });
   });
-  app.get('/api/admin/dashboard', (req, res) => res.json({ stats: { ...store.stats(), supportPending: store.support.counts().pending }, groups: store.groups(), companies: store.companies(), audit: store.audits() }));
+  app.get('/api/admin/dashboard', (req, res) => res.json({ stats: { ...store.stats(), supportPending: store.support.counts().pending }, groups: store.groups(), companies: store.companies(), audit: store.audits(),
+    pendingQuestions: store.support.list().rows.slice(0, 3).map(({ id, question, company_name, created_at }) =>
+      ({ id, question, company_name, created_at })) }));
   app.get('/api/admin/attention', (req, res) => res.json({ counts: store.support.counts(), tokenStatus: tokenSettings(config, tokens), oauthStatus:tokens?.oauth?.status() || null, shipxAccess:shipx.accessStatus?.(store.groups()) || null, adminAlerts: store.support.settings() }));
   app.get('/api/admin/support', (req, res) => {
     if (Object.keys(req.query).some(key => !['status','query','page','caseId'].includes(key))) throw fail('ตัวกรองคำถามไม่ถูกต้อง');
@@ -303,7 +305,7 @@ async function createApp({ config, store, shipx, line, tokens = null }) {
     if (Object.keys(b).some(k => !['groupId', 'data'].includes(k)) || !GROUP_ID.test(b.groupId || '') || typeof b.data !== 'string') throw fail('เลือกกลุ่มให้ถูกต้อง');
     const choice = choiceByKey(store.botAction(b.data, b.groupId));
     if (!choice) throw fail('ปุ่มหมดอายุหรือสิทธิ์เปลี่ยนแล้ว กรุณาพิมพ์ help ใหม่');
-    const result = await answerCommand({ store, shipx, shippingReports, chat, groupId: b.groupId, text: choice.command, actionPage: choice.page, question: `[กดการ์ด] ${choice.label}`, actor: config.adminUsername, classify, present });
+    const result = await answerCommand({ store, shipx, shippingReports, chat, groupId: b.groupId, text: choice.command, actionPage: choice.page, comparison: choice.comparison, question: `[กดการ์ด] ${choice.label}`, actor: config.adminUsername, present });
     res.json({ reply: result.text, message: result.message || null });
   });
   app.use('/api', (req, res) => res.status(404).json({ error: 'ไม่พบ API นี้' }));

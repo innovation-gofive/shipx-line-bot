@@ -15,7 +15,7 @@ function stockReportPage() {
     <label>สถานะ<select id="filter"><option value="all">ทั้งหมด</option><option value="reorder">ควรเติมสินค้า</option><option value="empty">สินค้าหมด</option><option value="ready">มีพร้อมขาย</option></select></label>
     <label>เรียงตาม<select id="sort"><option value="risk">พอขายได้น้อยวันก่อน</option><option value="sku">รหัส SKU</option><option value="ready">จำนวนคงเหลือน้อยก่อน</option></select></label></div>
     <div class="table-actions"><p id="count" class="muted" aria-live="polite"></p>
-    <button id="export-stock" type="button" title="ดาวน์โหลดสต็อกทั้งหมดเป็น Excel">Export Excel</button></div>
+    <button id="export-stock" type="button" title="ดาวน์โหลดสต็อกทั้งหมดเป็น Excel">Export Excel · ทุก SKU</button></div>
     <p id="export-status" class="muted" role="status"></p>
     <p class="note">เลื่อนตารางแนวนอนเพื่อดูคอลัมน์เพิ่มเติม</p><div class="table-wrap"><table><caption>จำนวนพร้อมขายและประมาณวันที่สินค้าเพียงพอ ตามข้อมูล ShipX</caption>
     <thead><tr><th scope="col">สินค้า / SKU</th><th scope="col">สถานะ</th><th scope="col">เฉลี่ย/เดือน</th><th scope="col">เฉลี่ย/วัน</th><th scope="col">คงเหลือพร้อมขาย</th><th scope="col">พอขายได้</th><th scope="col">จุด Reorder</th><th scope="col">แนะนำเติม</th></tr></thead><tbody id="items"></tbody></table></div>
